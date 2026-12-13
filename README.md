@@ -20,21 +20,23 @@ Implemented strictly clean-room from published peer-reviewed methods — never d
 
 ---
 
-## Verified Desktop, Tablet & Phone Webcam PWA Previews
+## Verified Desktop, Tablet, Phone PWA & Redmi 13C 5G Previews
 
-Captured from isolated headless Google Chrome running the live `web/` PWA against a deterministic `640x480 @ 30 FPS` `.y4m` synthetic webcam stream (`72.0 BPM` facial pulse + `16.0 br/min` `±1.8 px` vertical torso motion):
+Captured from isolated headless Google Chrome running the live `web/` PWA against a deterministic `640x480 @ 30 FPS` `.y4m` synthetic webcam stream (`72.0 BPM` facial pulse + `16.0 br/min` `±1.8 px` vertical torso motion), plus live Android capture on **Xiaomi Redmi 13C 5G (`23124RN87I`)**:
 
 <table>
 <tr>
-<td width="42%"><a href="docs/images/pwa_desktop_verify.png"><img src="docs/images/pwa_desktop_verify.png" alt="Desktop 1280x800 PWA showing 72.0 BPM HR and 16.0 br/min RR via wasmJs worker" width="100%"></a></td>
-<td width="38%"><a href="docs/images/pwa_tablet_verify.png"><img src="docs/images/pwa_tablet_verify.png" alt="Tablet 1024x768 two-pane PWA dashboard" width="100%"></a></td>
-<td width="20%"><a href="docs/images/pwa_phone_verify.png"><img src="docs/images/pwa_phone_verify.png" alt="Phone 390x844 single-column PWA layout" width="100%"></a></td>
+<td width="35%"><a href="docs/images/pwa_desktop_verify.png"><img src="docs/images/pwa_desktop_verify.png" alt="Desktop 1280x800 PWA showing 72.0 BPM HR and 16.0 br/min RR via wasmJs worker" width="100%"></a></td>
+<td width="31%"><a href="docs/images/pwa_tablet_verify.png"><img src="docs/images/pwa_tablet_verify.png" alt="Tablet 1024x768 two-pane PWA dashboard" width="100%"></a></td>
+<td width="17%"><a href="docs/images/pwa_phone_verify.png"><img src="docs/images/pwa_phone_verify.png" alt="Phone 390x844 single-column PWA layout" width="100%"></a></td>
+<td width="17%"><a href="docs/images/android_redmi13c_ppg.png"><img src="docs/images/android_redmi13c_ppg.png" alt="Redmi 13C 5G Android Finger PPG screen" width="100%"></a></td>
 </tr>
 </table>
 
-- **Left ([pwa_desktop_verify.png](docs/images/pwa_desktop_verify.png))**: Desktop (`1280x800`, `wasmJs` Web Worker `0.7-1.9 ms/frame`) recovering **`72.0 BPM`** (`SQI 100%`, `SNR 30.8 dB`) and **`16.0 br/min`** (`SQI 85%`, `SNR 7.5 dB`).
-- **Center ([pwa_tablet_verify.png](docs/images/pwa_tablet_verify.png))**: Tablet (`1024x768`) two-pane split dashboard.
-- **Right ([pwa_phone_verify.png](docs/images/pwa_phone_verify.png))**: Mobile (`390x844`) responsive vertical layout keeping camera framing and live HR/RR KPIs above the fold.
+- **Desktop ([pwa_desktop_verify.png](docs/images/pwa_desktop_verify.png))**: `1280x800`, `wasmJs` Web Worker (`0.7-1.9 ms/frame`) recovering **`72.0 BPM`** (`SQI 100%`, `SNR 30.8 dB`) and **`16.0 br/min`** (`SQI 85%`, `SNR 7.5 dB`).
+- **Tablet ([pwa_tablet_verify.png](docs/images/pwa_tablet_verify.png))**: `1024x768` two-pane split dashboard.
+- **Mobile PWA ([pwa_phone_verify.png](docs/images/pwa_phone_verify.png))**: `390x844` responsive vertical layout keeping camera framing and live HR/RR KPIs above the fold.
+- **Android Redmi 13C 5G ([android_redmi13c_ppg.png](docs/images/android_redmi13c_ppg.png))**: Native Jetpack Compose + CameraX Finger PPG mode (`Xiaomi 23124RN87I`, `arm64-v8a`).
 
 ---
 
@@ -46,9 +48,10 @@ Captured from isolated headless Google Chrome running the live `web/` PWA agains
 | **`:vitals-core:wasmJsNodeTest`** | Same 4 synthetic unit tests in Node WasmGC | **4/4 passed** |
 | **`:vitals-core:jsNodeTest`** | Same 4 synthetic unit tests in Node JS(IR) | **4/4 passed** |
 | **Host JVM Throughput (`:app:testDebugUnitTest`)** | 20 s PPG (`72 BPM`), rPPG (`64 BPM`), `80x96` Eulerian RR (`16 br/min`) | PPG **`0.002 ms/frame`** (`72.00 BPM`), rPPG **`0.011 ms/frame`** (`64.00 BPM`), RR **`0.919 ms/frame`** (`16.01 br/min`) |
+| **Redmi 13C 5G On-Device (`OnDeviceBenchmark.kt`)** | `Xiaomi 23124RN87I` (`arm64-v8a`) synthetic 20 s streams via ADB | PPG **`0.351 ms/frame`** (`72.00 BPM`, `SQI 1.000`), rPPG **`0.369 ms/frame`** (`64.00 BPM`, `SQI 1.000`), RR **`9.978 ms/frame`** incl. synthetic frame gen (`16.01 br/min`, `SQI 1.000`), **`passed: true`** |
 | **Headless Chrome PWA (`scripts/verify_pwa_chrome.py`)** | Live `640x480 @ 30 FPS` `.y4m` stream in `wasmJs` Web Worker | **`HR = 71.98–72.01 BPM`**, **`RR = 15.78–15.94 br/min`**, `0.7–1.9 ms/frame`, `0` JS errors |
 | **JS(IR) Fallback Check (Node ESM)** | `web/vendor/vitals-core/js/vitals-core-js.mjs` (`72.0 BPM` rPPG) | **`72.0 BPM`**, `SQI = 1.0` |
-| **Android Debug APK (`:app:assembleDebug`)** | Gradle AGP `9.0.1` + Kotlin `2.3.20` + CameraX `1.3.1` | Built `app-debug.apk` cleanly (`minSdk 24`, `targetSdk 36`); physical Redmi 13C 5G ADB run skipped because device was offline — use [`scripts/install_and_bench_adb.sh`](scripts/install_and_bench_adb.sh) once reconnected |
+| **Android Debug APK (`:app:assembleDebug`)** | Gradle AGP `9.0.1` + Kotlin `2.3.20` + CameraX `1.3.1` | Built `app-debug.apk` cleanly (`minSdk 24`, `targetSdk 36`, `21 MB`) |
 
 ---
 

@@ -301,7 +301,8 @@ private fun CameraPane(
                 Button(
                     onClick = viewModel::startOrStopMeasurement,
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (state.isMeasuring) Color(0xFFE11D48) else Color(0xFF0284C7)
+                        containerColor = if (state.isMeasuring) Color(0xFFE11D48) else Color(0xFF0284C7),
+                        contentColor = Color.White
                     ),
                     modifier = Modifier.weight(1f)
                 ) {

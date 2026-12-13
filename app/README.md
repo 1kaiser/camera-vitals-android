@@ -11,7 +11,7 @@ Jetpack Compose Material 3 + CameraX application (`com.example.cameravitals`, `m
 - **Rotation-Invariant YUV Sampling ([CameraVitalsAnalyzer.kt](src/main/java/com/example/cameravitals/camera/CameraVitalsAnalyzer.kt))**: Reads `YUV_420_888` buffers directly without per-frame `Bitmap` allocations and applies exact `UprightFrameMapper.uprightToRawNorm` transformations for `0°/90°/180°/270°` sensor orientations + front-camera mirroring so respiratory optical flow always aligns with gravity vertical.
 - **AE/AWB Lock & Torch Control**: Uses CameraX `Camera2CameraControl` interop for best-effort AE/AWB locking during Finger PPG measurements.
 
-## Build, Unit Tests & Host Benchmark
+## Build, Unit Tests & Benchmarks
 ```bash
 ./gradlew --max-workers=3 :app:testDebugUnitTest :app:assembleDebug
 ```
@@ -19,6 +19,13 @@ Measured host JVM throughput in [CameraRotationAndVitalsTest.kt](src/test/java/c
 - Contact PPG: **`0.002 ms/frame`** (`72.00 BPM` vs `72.0 BPM` truth)
 - Facial rPPG (POS + CHROM): **`0.011 ms/frame`** (`64.00 BPM` vs `64.0 BPM` truth)
 - Eulerian `80x96` Riesz RR: **`0.919 ms/frame`** (`16.01 br/min` vs `16.0 br/min` truth)
+
+Measured **Xiaomi Redmi 13C 5G (`23124RN87I`, `arm64-v8a`)** on-device CPU benchmark (`vitals_bench_result.json`, `passed: true`, zero crashes in `logcat`):
+- Contact PPG: **`0.351 ms/frame`** (`72.00 BPM`, `SQI 1.000`)
+- Facial rPPG (POS + CHROM): **`0.369 ms/frame`** (`64.00 BPM`, `SQI 1.000`)
+- Eulerian `80x96` Riesz RR: **`9.978 ms/frame`** incl. synthetic frame generation loop (`16.01 br/min`, `SQI 1.000`)
+
+Preview on Redmi 13C 5G: [android_redmi13c_ppg.png](../docs/images/android_redmi13c_ppg.png).
 
 ## ADB Install & On-Device Benchmark (`OnDeviceBenchmark.kt`)
 When an Android phone or tablet is attached via USB or Wireless Debugging:

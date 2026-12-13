@@ -30,11 +30,22 @@ if [ ! -f "$APK_PATH" ]; then
 fi
 
 echo "Installing $APK_PATH on $SERIAL..."
-$ADB -s "$SERIAL" install -r "$APK_PATH" || {
-  echo "Install conflict detected; uninstalling old $PKG and retrying..."
-  $ADB -s "$SERIAL" uninstall "$PKG" || true
-  $ADB -s "$SERIAL" install "$APK_PATH"
-}
+INSTALL_OUT=""
+if ! INSTALL_OUT="$($ADB -s "$SERIAL" install -r "$APK_PATH" 2>&1)"; then
+  echo "$INSTALL_OUT"
+  if echo "$INSTALL_OUT" | grep -q "INSTALL_FAILED_UPDATE_INCOMPATIBLE"; then
+    echo "Signature mismatch detected; uninstalling old $PKG and retrying..."
+    $ADB -s "$SERIAL" uninstall "$PKG" || true
+    $ADB -s "$SERIAL" install "$APK_PATH"
+  elif echo "$INSTALL_OUT" | grep -q "INSTALL_FAILED_USER_RESTRICTED"; then
+    echo "ERROR: HyperOS canceled USB/Wireless install. Unlock phone and tap Install when prompted."
+    exit 1
+  else
+    exit 1
+  fi
+else
+  echo "$INSTALL_OUT"
+fi
 
 $ADB -s "$SERIAL" shell pm grant "$PKG" android.permission.CAMERA || true
 $ADB -s "$SERIAL" shell rm -f "$BENCH_REMOTE"
