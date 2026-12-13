@@ -12,7 +12,8 @@ Zero-bundler static Progressive Web App powered by `:vitals-core` running in a d
   - Captures exact frame timestamps via `video.requestVideoFrameCallback` (`metadata.mediaTime`) so variable-FPS UVC webcams resample accurately to `30.0 Hz`.
   - Continuous `Auto-Track` mode using browser `FaceDetector` (with YCbCr skin-centroid fallback), Bae et al. (2022) torso proportions (`2.5x face_w`, `1.4x face_h`) w/ rigid box-velocity compensation, and live breath counts + phases (`INHALE` / `EXHALE` / `IDLE`) on both RGB Chest RR and Thermal Airflow RR.
 - **[src/storage-export.js](src/storage-export.js)**: Client-side `IndexedDB v2` multi-person database (`camera_vitals_db`: `profiles` + `sessions` stores) supporting `Enroll Live` & `Upload Photo` `96`-D auto-matching, per-person session history (`All People` / `Person CSV` / `Run CSV` / `JSON`), and `160x120` packed thermal frame export (`.bin` + `thermal_frames.csv` + `thermal_session_meta.json`, capped at 900 frames).
-- **[manifest.webmanifest](manifest.webmanifest) & [sw.js](sw.js)**: Pre-caches app shell, icons, and both Wasm/JS core bundles for offline PWA installation.
+- **[manifest.webmanifest](manifest.webmanifest) & [sw.js](sw.js)**: Pre-caches app shell, icons, and both Wasm/JS core bundles for offline PWA installation (`camera-vitals-pwa-v3`).
+- **[index.html](index.html), [styles.css](styles.css) & [src/app.js](src/app.js)**: Light-studio (`#F3F5F9`) responsive UI featuring elevated `28px` Framed White cards, `#F3F4F6` micro-pills, light `#F8FAFC` waveform/spectrum charts, and a persisted **`Card: Overlay` / `Card: Framed`** switcher toggling the camera hero between Full-Bleed Progressive-Blur Overlay (golden-amber thermal / espresso RGB scrim + white pill CTA) and Framed White.
 
 ## Serving & Deployment
 
@@ -32,4 +33,4 @@ Browsers require HTTPS (secure context) for `getUserMedia` on non-localhost orig
 ```bash
 python3 scripts/verify_pwa_chrome.py
 ```
-Generates a synthetic `640x480 @ 30 FPS` `.y4m` video (`72.0 BPM` facial rPPG + `16.0 br/min` vertical torso translation), streams it into headless `/usr/bin/google-chrome` via `--use-file-for-fake-video-capture`, verifies `backend=wasmJs`, Service Worker readiness, accuracy (`72.01 BPM`, `16.25 br/min`, `3` breaths / `INHALE`), `IndexedDB v2` multi-person enrollment (`Demo Subject` + `Guest`), zero JS errors, and captures Desktop (`1280x800`), Tablet (`1024x768`), and Phone (`390x844`) screenshots into [`../docs/images/`](../docs/images/).
+Generates a synthetic `640x480 @ 30 FPS` `.y4m` video (`72.0 BPM` facial rPPG + `16.0 br/min` vertical torso translation), streams it into headless `/usr/bin/google-chrome` via `--use-file-for-fake-video-capture`, verifies `backend=wasmJs`, Service Worker readiness, accuracy (`72.01 BPM`, `15.96 br/min`, `3` breaths / `INHALE`), `IndexedDB v2` multi-person enrollment (`Demo Subject` + `Guest`), `Overlay` <-> `Framed` card style toggle, zero JS errors, and captures Desktop (`1280x800`), Framed White (`1280x800`), Tablet (`1024x768`), and Phone (`390x844`) screenshots into [`../docs/images/`](../docs/images/).

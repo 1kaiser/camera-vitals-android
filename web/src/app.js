@@ -23,9 +23,13 @@ const TARGET_DURATION_SEC = 30.0;
 const MAX_THERMAL_FRAMES = 900;
 
 const els = {
+  cardStyleToggleBtn: document.getElementById('cardStyleToggleBtn'),
   backendBadge: document.getElementById('backendBadge'),
   swBadge: document.getElementById('swBadge'),
   installBtn: document.getElementById('installBtn'),
+  heroStageCard: document.getElementById('heroStageCard'),
+  heroCardTitle: document.getElementById('heroCardTitle'),
+  heroDots: Array.from(document.querySelectorAll('.hero-dot')),
   profileAvatar: document.getElementById('profileAvatar'),
   profileSelect: document.getElementById('profileSelect'),
   profileMatchBadge: document.getElementById('profileMatchBadge'),
@@ -183,7 +187,44 @@ window.__VITALS_DEBUG__ = {
     await renderHistory();
     return true;
   },
+  setHeroStyle: (style) => applyHeroStyle(style),
 };
+
+const HERO_MODE_TITLES = {
+  dual_rppg: 'Dual Webcam (HR + RR)',
+  resp_only: 'Torso Respiratory Rate',
+  finger_ppg: 'Contact Finger PPG',
+  thermal_only: 'Thermal Airflow RR',
+};
+
+function applyHeroStyle(style) {
+  const resolved = style === 'framed' ? 'framed' : 'overlay';
+  document.body.dataset.heroStyle = resolved;
+  if (els.cardStyleToggleBtn) {
+    els.cardStyleToggleBtn.textContent = resolved === 'framed' ? 'Card: Framed' : 'Card: Overlay';
+  }
+  try {
+    localStorage.setItem('camera_vitals_hero_style', resolved);
+  } catch (_) {}
+}
+
+function syncHeroChrome() {
+  if (els.heroCardTitle) {
+    els.heroCardTitle.textContent = HERO_MODE_TITLES[currentMode] || 'Camera Vitals';
+  }
+  els.heroDots.forEach((d) => {
+    d.classList.toggle('active', d.dataset.dotMode === currentMode);
+  });
+  if (els.heroStageCard) {
+    const thermalWarm = currentMode === 'thermal_only' || Boolean(thermalStream);
+    els.heroStageCard.classList.toggle('hero-thermal-tone', thermalWarm);
+  }
+}
+
+els.cardStyleToggleBtn?.addEventListener('click', () => {
+  const cur = document.body.dataset.heroStyle === 'framed' ? 'framed' : 'overlay';
+  applyHeroStyle(cur === 'overlay' ? 'framed' : 'overlay');
+});
 
 worker.onmessage = async (ev) => {
   const msg = ev.data;
@@ -455,6 +496,7 @@ async function connectSecondaryThermal() {
     els.stageGrid.classList.add('dual-stage');
     els.thermalKpiRow.classList.remove('hidden');
     els.thermalConnectBtn.textContent = 'Disconnect Thermal';
+    syncHeroChrome();
     startSecondaryThermalLoop();
   } catch (err) {
     els.statusLine.textContent = `Thermal camera error: ${err.message || err}`;
@@ -479,6 +521,7 @@ function stopSecondaryThermal() {
   if (currentMode !== 'thermal_only') {
     els.thermalKpiRow.classList.add('hidden');
   }
+  syncHeroChrome();
 }
 
 function drawSecondaryThermalOverlay() {
@@ -491,7 +534,7 @@ function drawSecondaryThermalOverlay() {
   }
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, vw, vh);
-  ctx.strokeStyle = '#fbbf24';
+  ctx.strokeStyle = '#d97706';
   ctx.lineWidth = 2;
   ctx.strokeRect(
     secondaryThermalRoi.x * vw,
@@ -575,6 +618,7 @@ els.modeTabs.forEach((btn) => {
       torsoHeight: TORSO_PATCH_H,
     });
     updateModePlaceholders();
+    syncHeroChrome();
   });
 });
 
@@ -715,7 +759,7 @@ function updateDashboard(snap) {
   const trr = snap.thermalRespRate;
   const fps = hr?.effectiveFps || rr?.effectiveFps || trr?.effectiveFps || 0;
 
-  els.fpsPill.textContent = `FPS: ${fps.toFixed(1)} | Timer: ${snap.elapsedSec.toFixed(1)} / ${snap.targetDurationSec.toFixed(0)}s`;
+  els.fpsPill.textContent = `FPS: ${fps.toFixed(1)} | ${snap.elapsedSec.toFixed(1)} / ${snap.targetDurationSec.toFixed(0)}s`;
   els.progressFill.style.width = `${(snap.progress * 100).toFixed(1)}%`;
 
   if (hr) {
@@ -787,7 +831,7 @@ function drawWaveforms(hrWave, rrWave, thermalWave) {
   const h = c.height;
   ctx.clearRect(0, 0, w, h);
 
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
+  ctx.strokeStyle = 'rgba(100, 116, 139, 0.22)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, h * 0.5);
@@ -797,7 +841,7 @@ function drawWaveforms(hrWave, rrWave, thermalWave) {
   const plotLine = (arr, color, yCenter, ampScale) => {
     if (!arr || arr.length < 2) return;
     ctx.strokeStyle = color;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
     for (let i = 0; i < arr.length; i++) {
       const x = (i / (arr.length - 1)) * w;
@@ -810,9 +854,9 @@ function drawWaveforms(hrWave, rrWave, thermalWave) {
   };
 
   const active = [];
-  if (hrWave.length > 1) active.push([hrWave, '#fb7185']);
-  if (rrWave.length > 1) active.push([rrWave, '#34d399']);
-  if (thermalWave.length > 1) active.push([thermalWave, '#fbbf24']);
+  if (hrWave.length > 1) active.push([hrWave, '#e11d48']);
+  if (rrWave.length > 1) active.push([rrWave, '#059669']);
+  if (thermalWave.length > 1) active.push([thermalWave, '#d97706']);
 
   if (active.length === 1) {
     plotLine(active[0][0], active[0][1], h * 0.50, h * 0.14);
@@ -847,18 +891,18 @@ function drawSpectra(hr, rr, trr) {
     ctx.stroke();
   };
 
-  ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+  ctx.strokeStyle = 'rgba(100, 116, 139, 0.25)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(0, h - 18);
   ctx.lineTo(w, h - 18);
   ctx.stroke();
 
-  if (hr?.spectrumHz?.length) drawCurve(hr.spectrumHz, hr.spectrumPower, '#fb7185', 0.667, 3.5);
-  if (rr?.spectrumHz?.length) drawCurve(rr.spectrumHz, rr.spectrumPower, '#34d399', 0.1, 1.0);
-  if (trr?.spectrumHz?.length) drawCurve(trr.spectrumHz, trr.spectrumPower, '#fbbf24', 0.1, 1.0);
+  if (hr?.spectrumHz?.length) drawCurve(hr.spectrumHz, hr.spectrumPower, '#e11d48', 0.667, 3.5);
+  if (rr?.spectrumHz?.length) drawCurve(rr.spectrumHz, rr.spectrumPower, '#059669', 0.1, 1.0);
+  if (trr?.spectrumHz?.length) drawCurve(trr.spectrumHz, trr.spectrumPower, '#d97706', 0.1, 1.0);
 
-  ctx.fillStyle = '#94a3b8';
+  ctx.fillStyle = '#64748b';
   ctx.font = '11px system-ui, sans-serif';
   ctx.fillText('Normalized FFT Power (HR 40–210 BPM / RR 6–60 br/min)', 10, h - 5);
 }
@@ -884,6 +928,10 @@ async function renderHistory() {
   }
 }
 
+applyHeroStyle((() => {
+  try { return localStorage.getItem('camera_vitals_hero_style') || 'overlay'; } catch (_) { return 'overlay'; }
+})());
+syncHeroChrome();
 updateModePlaceholders();
 reloadProfiles();
 refreshCameraList();

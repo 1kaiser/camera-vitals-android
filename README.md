@@ -47,14 +47,22 @@ Implemented strictly clean-room from published peer-reviewed methods — never d
 
 ---
 
+## Dual-Archetype Studio Design (`:app` & `web/`)
+
+Both the Android Compose app and the Webcam PWA share an airy `#F3F5F9` light-studio card system with a live **`Card: Overlay` / `Card: Framed`** switcher in the top bar:
+- **Overlay Hero (`Card: Overlay`)**: Edge-to-edge camera/thermal stage blending into a warm espresso (or golden-amber thermal) progressive bottom scrim with frosted micro-pills, 4-dot mode indicator, and pure-white pill CTA.
+- **Framed White (`Card: Framed`)**: Elevated `#FFFFFF` `28dp`/`28px` cards with `12px`/`12dp` inset `18px`/`18dp`-rounded viewports/charts, `#F3F4F6` micro-tag pills, and `#4A372B` espresso badges & CTAs.
+
+---
+
 ## Verified Desktop, Tablet, Phone PWA & Redmi 13C 5G Previews
 
 <table>
 <tr>
-<td width="35%"><a href="docs/images/pwa_desktop_verify.png"><img src="docs/images/pwa_desktop_verify.png" alt="Desktop 1280x800 PWA showing 72.0 BPM HR and 16.2 br/min RR via wasmJs worker" width="100%"></a></td>
-<td width="31%"><a href="docs/images/pwa_tablet_verify.png"><img src="docs/images/pwa_tablet_verify.png" alt="Tablet 1024x768 two-pane PWA dashboard" width="100%"></a></td>
-<td width="17%"><a href="docs/images/pwa_phone_verify.png"><img src="docs/images/pwa_phone_verify.png" alt="Phone 390x844 single-column PWA layout" width="100%"></a></td>
-<td width="17%"><a href="docs/images/android_redmi13c_ppg.png"><img src="docs/images/android_redmi13c_ppg.png" alt="Redmi 13C 5G Android Finger PPG screen" width="100%"></a></td>
+<td width="35%"><a href="docs/images/pwa_desktop_verify.png"><img src="docs/images/pwa_desktop_verify.png" alt="Desktop 1280x800 light-studio PWA Overlay Hero showing 72.0 BPM HR and 16.0 br/min RR via wasmJs worker" width="100%"></a></td>
+<td width="31%"><a href="docs/images/pwa_desktop_framed_verify.png"><img src="docs/images/pwa_desktop_framed_verify.png" alt="Desktop 1280x800 Framed White card variant with espresso pill badges" width="100%"></a></td>
+<td width="17%"><a href="docs/images/pwa_phone_verify.png"><img src="docs/images/pwa_phone_verify.png" alt="Phone 390x844 responsive light-studio PWA Overlay card layout" width="100%"></a></td>
+<td width="17%"><a href="docs/images/pwa_tablet_verify.png"><img src="docs/images/pwa_tablet_verify.png" alt="Tablet 1024x768 two-pane light-studio PWA dashboard" width="100%"></a></td>
 </tr>
 </table>
 

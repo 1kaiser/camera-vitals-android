@@ -4,9 +4,9 @@ Jetpack Compose Material 3 + CameraX application (`com.example.cameravitals`, `m
 
 ## Adaptive Behavior & Tablet Design
 - **No orientation lock**: [AndroidManifest.xml](src/main/AndroidManifest.xml) sets `android:resizeableActivity="true"` with free portrait, landscape, Split-Screen, and ChromeOS/DeX sizing.
-- **Responsive Layouts ([VitalsScreen.kt](src/main/java/com/example/cameravitals/ui/VitalsScreen.kt))**:
-  - `maxWidth < 600.dp` (Phone): vertical compact layout with mode chips, `210.dp` CameraX stage + interactive ROI overlay, side-by-side HR/RR cards, filtered waveform canvas, FFT spectrum plot, and CSV export.
-  - `maxWidth >= 600.dp` (Tablet / Foldable / Landscape): two-pane dashboard (`1.18f : 1f`) keeping the `4:3` camera stage on the left and live metrics/charts/history scrollable on the right.
+- **Responsive Light-Studio Dual-Archetype Layouts ([VitalsScreen.kt](src/main/java/com/example/cameravitals/ui/VitalsScreen.kt), [MainActivity.kt](src/main/java/com/example/cameravitals/MainActivity.kt))**:
+  - Airy `#F3F5F9` studio theme with elevated `#FFFFFF` `28dp` Framed White metric/chart/DB cards (`#F3F4F6` micro-pills, `#4A372B` espresso pills) plus a live **`Card: Overlay` / `Card: Framed`** switcher toggling between Full-Bleed Overlay Hero (warm golden-amber thermal / espresso RGB scrim + white pill CTA) and Framed White Hero cards.
+  - `maxWidth < 600.dp` (Phone): vertical compact layout; `maxWidth >= 600.dp` (Tablet / Foldable / Landscape): two-pane dashboard (`1.18f : 1f`) keeping the camera/thermal hero stage on the left and light-studio charts (`WaveformCanvas.kt`) & history on the right.
 - **Flash-Aware Default Mode ([MainActivity.kt](src/main/java/com/example/cameravitals/MainActivity.kt))**: Inspects `CameraCharacteristics.FLASH_INFO_AVAILABLE` on the rear lens and screen width; flashless tablets and `>= 600.dp` layouts default to **Dual Front (HR + RR)**, while flash-equipped phones default to **Finger PPG** (with instant switching across all 3 modes).
 - **Auto-Tracking & Hardware Camera2 ISP Face Detection ([CameraVitalsAnalyzer.kt](src/main/java/com/example/cameravitals/camera/CameraVitalsAnalyzer.kt), [VitalsScreen.kt](src/main/java/com/example/cameravitals/ui/VitalsScreen.kt))**:
   - Enables Camera2 ISP `STATISTICS_FACE_DETECT_MODE_SIMPLE` via `Camera2Interop` and maps sensor boxes via `Camera2FaceMapper` (with YCbCr skin-centroid fallback) to drive smooth `2.5x / 1.4x` Face -> Chest auto-tracking and rigid box-velocity compensation on **both Front and Back cameras**.

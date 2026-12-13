@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#0b1220" />
+  <meta name="theme-color" content="#f3f5f9" />
   <title>Camera Vitals — Heart Rate, Respiratory, Breath Count &amp; Profiles</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="stylesheet" href="./styles.css" />
 </head>
-<body>
+<body data-hero-style="overlay">
   <header class="topbar">
     <div class="brand">
       <img src="./icons/icon-192.png" alt="Camera Vitals icon" class="brand-icon" />
@@ -19,9 +19,10 @@
       </div>
     </div>
     <div class="badges">
+      <button id="cardStyleToggleBtn" class="btn btn-pill-ghost" type="button" title="Switch hero card between Overlay and Framed White styles">Card: Overlay</button>
       <span id="backendBadge" class="badge badge-info">Worker: booting...</span>
       <span id="swBadge" class="badge badge-muted">Offline PWA: checking</span>
-      <button id="installBtn" class="btn btn-secondary hidden" type="button">Install App</button>
+      <button id="installBtn" class="btn btn-pill-ghost hidden" type="button">Install App</button>
     </div>
   </header>
 
@@ -30,71 +31,92 @@
   </div>
 
   <main class="dashboard">
-    <!-- Left Pane: Camera + Secondary USB Thermal Stage -->
-    <section class="card camera-pane">
-      <div class="profile-bar">
-        <img id="profileAvatar" class="profile-avatar" src="./icons/icon-192.png" alt="Active person avatar" />
-        <label for="profileSelect" class="sr-only">Active person profile</label>
-        <select id="profileSelect" class="select-input select-small"></select>
-        <span id="profileMatchBadge" class="badge badge-muted">Manual</span>
-        <input id="profileNameInput" class="text-input-small" type="text" placeholder="Person name..." maxlength="32" />
-        <button id="enrollLiveBtn" class="btn btn-small" type="button" title="Capture current face box to create a new person profile">Enroll Live</button>
-        <button id="enrollPhotoBtn" class="btn btn-small" type="button" title="Enroll a new person from an uploaded portrait photo">Upload Photo</button>
-        <input id="enrollPhotoInput" type="file" accept="image/*" class="hidden" />
-        <button id="deleteProfileBtn" class="btn btn-small" type="button" disabled>Delete</button>
-      </div>
-
-      <div class="toolbar">
-        <div class="mode-tabs" role="tablist" aria-label="Measurement Mode">
-          <button id="modeDualBtn" class="tab-btn active" data-mode="dual_rppg" type="button">Dual Webcam (HR + RR)</button>
-          <button id="modeRespBtn" class="tab-btn" data-mode="resp_only" type="button">Torso RR Only</button>
-          <button id="modePpgBtn" class="tab-btn" data-mode="finger_ppg" type="button">Finger PPG</button>
-          <button id="modeThermalBtn" class="tab-btn" data-mode="thermal_only" type="button">Thermal RR</button>
+    <!-- Left Pane: Framed Controls Card + Dual-Archetype Hero Camera Stage Card -->
+    <section class="camera-pane">
+      <div class="card controls-card">
+        <div class="profile-bar">
+          <img id="profileAvatar" class="profile-avatar" src="./icons/icon-192.png" alt="Active person avatar" />
+          <label for="profileSelect" class="sr-only">Active person profile</label>
+          <select id="profileSelect" class="select-input select-small"></select>
+          <span id="profileMatchBadge" class="badge badge-muted">Manual</span>
+          <input id="profileNameInput" class="text-input-small" type="text" placeholder="Person name..." maxlength="32" />
+          <button id="enrollLiveBtn" class="btn btn-small" type="button" title="Capture current face box to create a new person profile">Enroll Live</button>
+          <button id="enrollPhotoBtn" class="btn btn-small" type="button" title="Enroll a new person from an uploaded portrait photo">Upload Photo</button>
+          <input id="enrollPhotoInput" type="file" accept="image/*" class="hidden" />
+          <button id="deleteProfileBtn" class="btn btn-small" type="button" disabled>Delete</button>
         </div>
 
-        <div class="cam-select-wrap">
-          <label for="cameraSelect" class="sr-only">Primary camera source</label>
-          <select id="cameraSelect" class="select-input"></select>
-          <button id="mirrorBtn" class="btn btn-small" type="button" title="Toggle Front/Mirrored vs Rear/Unmirrored">Facing: Front</button>
-        </div>
-      </div>
+        <div class="toolbar">
+          <div class="mode-tabs" role="tablist" aria-label="Measurement Mode">
+            <button id="modeDualBtn" class="tab-btn active" data-mode="dual_rppg" type="button">Dual Webcam (HR + RR)</button>
+            <button id="modeRespBtn" class="tab-btn" data-mode="resp_only" type="button">Torso RR Only</button>
+            <button id="modePpgBtn" class="tab-btn" data-mode="finger_ppg" type="button">Finger PPG</button>
+            <button id="modeThermalBtn" class="tab-btn" data-mode="thermal_only" type="button">Thermal RR</button>
+          </div>
 
-      <div class="thermal-bar">
-        <label for="thermalSelect" class="thermal-label">Secondary USB Thermal:</label>
-        <select id="thermalSelect" class="select-input select-small"></select>
-        <button id="thermalConnectBtn" class="btn btn-small" type="button">Connect Thermal</button>
-        <button id="thermalRecBtn" class="btn btn-small" type="button">Record Thermal (0)</button>
-        <button id="thermalExportBtn" class="btn btn-small" type="button" disabled>Export Frames</button>
-      </div>
-
-      <div class="stage-grid" id="stageGrid">
-        <div class="stage-frame" id="rgbStageFrame">
-          <video id="cameraVideo" playsinline muted autoplay class="mirrored"></video>
-          <canvas id="roiOverlay"></canvas>
-          <div class="stage-pill" id="fpsPill">FPS: -- | Timer: 0.0 / 30s</div>
+          <div class="cam-select-wrap">
+            <label for="cameraSelect" class="sr-only">Primary camera source</label>
+            <select id="cameraSelect" class="select-input"></select>
+            <button id="mirrorBtn" class="btn btn-small" type="button" title="Toggle Front/Mirrored vs Rear/Unmirrored">Facing: Front</button>
+          </div>
         </div>
 
-        <div class="stage-frame thermal-stage hidden" id="thermalStageFrame">
-          <video id="thermalVideo" playsinline muted autoplay></video>
-          <canvas id="thermalOverlay"></canvas>
-          <div class="stage-pill" id="thermalPill">Thermal: waiting</div>
+        <div class="thermal-bar">
+          <label for="thermalSelect" class="thermal-label">USB Thermal:</label>
+          <select id="thermalSelect" class="select-input select-small"></select>
+          <button id="thermalConnectBtn" class="btn btn-small" type="button">Connect Thermal</button>
+          <button id="thermalRecBtn" class="btn btn-small" type="button">Record Thermal (0)</button>
+          <button id="thermalExportBtn" class="btn btn-small" type="button" disabled>Export Frames</button>
         </div>
       </div>
 
-      <div class="action-bar">
-        <button id="startStopBtn" class="btn btn-primary" type="button">Start 30s Measurement</button>
-        <button id="autoRoiBtn" class="btn btn-secondary active-track" type="button">Auto-Track: On</button>
-        <button id="torchBtn" class="btn btn-secondary hidden" type="button">Torch: Off</button>
-        <label class="toggle-inline">
-          <input id="continuousToggle" type="checkbox" />
-          <span>Continuous</span>
-        </label>
-      </div>
+      <article id="heroStageCard" class="card hero-stage-card">
+        <div class="hero-media-wrap">
+          <div class="stage-grid" id="stageGrid">
+            <div class="stage-frame" id="rgbStageFrame">
+              <video id="cameraVideo" playsinline muted autoplay class="mirrored"></video>
+              <canvas id="roiOverlay"></canvas>
+            </div>
 
-      <div class="progress-track" aria-label="Measurement Progress">
-        <div id="progressFill" class="progress-fill" style="width: 0%;"></div>
-      </div>
-      <p id="statusLine" class="status-line">Select/enroll a person profile, align face &amp; upper torso (or USB thermal), then press Start.</p>
+            <div class="stage-frame thermal-stage hidden" id="thermalStageFrame">
+              <video id="thermalVideo" playsinline muted autoplay></video>
+              <canvas id="thermalOverlay"></canvas>
+              <div class="stage-pill" id="thermalPill">Thermal: waiting</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="hero-scrim">
+          <div class="hero-dots" aria-hidden="true">
+            <span class="hero-dot active" data-dot-mode="dual_rppg"></span>
+            <span class="hero-dot" data-dot-mode="resp_only"></span>
+            <span class="hero-dot" data-dot-mode="finger_ppg"></span>
+            <span class="hero-dot" data-dot-mode="thermal_only"></span>
+          </div>
+
+          <div class="hero-title-row">
+            <h2 id="heroCardTitle" class="hero-title">Dual Webcam (HR + RR)</h2>
+            <div class="stage-pill hero-price-pill" id="fpsPill">FPS: -- | 0.0 / 30s</div>
+          </div>
+
+          <p id="statusLine" class="status-line">Select/enroll a person profile, align face &amp; upper torso (or USB thermal), then press Start.</p>
+
+          <div class="hero-tags-row">
+            <button id="autoRoiBtn" class="hero-tag-pill active-track" type="button">Auto-Track: On</button>
+            <button id="torchBtn" class="hero-tag-pill hidden" type="button">Torch: Off</button>
+            <label class="hero-tag-pill toggle-inline">
+              <input id="continuousToggle" type="checkbox" />
+              <span>Continuous</span>
+            </label>
+          </div>
+
+          <div class="progress-track" aria-label="Measurement Progress">
+            <div id="progressFill" class="progress-fill" style="width: 0%;"></div>
+          </div>
+
+          <button id="startStopBtn" class="btn btn-hero-cta" type="button">Start 30s Measurement</button>
+        </div>
+      </article>
     </section>
 
     <!-- Right Pane: Live Metrics, Breath Counts, Waveforms, Spectrum & DB History -->

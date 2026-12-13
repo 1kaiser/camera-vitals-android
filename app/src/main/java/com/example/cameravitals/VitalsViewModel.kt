@@ -49,6 +49,7 @@ data class SavedReading(
 
 data class VitalsUiState(
     val mode: MeasurementMode = MeasurementMode.DUAL_WEBCAM_RPPG_RR,
+    val immersiveHeroCard: Boolean = true,
     val isMeasuring: Boolean = false,
     val continuous: Boolean = false,
     val autoTrackEnabled: Boolean = true,
@@ -221,6 +222,10 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
 
     fun setContinuous(enabled: Boolean) {
         _uiState.update { it.copy(continuous = enabled) }
+    }
+
+    fun toggleHeroCardStyle() {
+        _uiState.update { it.copy(immersiveHeroCard = !it.immersiveHeroCard) }
     }
 
     fun setAutoTrack(enabled: Boolean) {

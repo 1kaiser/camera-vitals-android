@@ -18,13 +18,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-private val ChartBg = Color(0xFF080E1A)
-private val ChartBorder = Color(0xFF24344F)
-private val GridLine = Color(0x2894A3B8)
-val HrRose = Color(0xFFFB7185)
-val RrEmerald = Color(0xFF34D399)
-val ThermalAmber = Color(0xFFFBBF24)
-val FaceCyan = Color(0xFF38BDF8)
+private val ChartBg = Color(0xFFF8FAFC)
+private val ChartBorder = Color(0xFFE5E7EB)
+private val GridLine = Color(0x3364748B)
+val HrRose = Color(0xFFE11D48)
+val RrEmerald = Color(0xFF059669)
+val ThermalAmber = Color(0xFFD97706)
+val FaceCyan = Color(0xFF0284C7)
 
 @Composable
 fun VitalsWaveformCanvas(
@@ -38,9 +38,9 @@ fun VitalsWaveformCanvas(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(ChartBg)
-            .border(1.dp, ChartBorder, RoundedCornerShape(10.dp))
+            .border(1.dp, ChartBorder, RoundedCornerShape(18.dp))
     ) {
         val w = size.width
         val h = size.height
@@ -99,9 +99,9 @@ fun VitalsSpectrumCanvas(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(18.dp))
             .background(ChartBg)
-            .border(1.dp, ChartBorder, RoundedCornerShape(10.dp))
+            .border(1.dp, ChartBorder, RoundedCornerShape(18.dp))
     ) {
         val w = size.width
         val h = size.height

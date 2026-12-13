@@ -326,6 +326,22 @@ def main():
         hist_text = cdp.eval_js("document.getElementById('historyList').innerText")
         print(f"   Profile DB: count={state_after.get('profileCount')}, active={state_after.get('activeProfile')}, saved={saved_ok}")
 
+        # Verify Card Style Switcher (Overlay <-> Framed White)
+        initial_style = cdp.eval_js("document.body.dataset.heroStyle")
+        assert initial_style == "overlay", f"Expected default heroStyle='overlay', got {initial_style}"
+        cdp.eval_js("document.getElementById('cardStyleToggleBtn').click()")
+        time.sleep(0.35)
+        framed_style = cdp.eval_js("document.body.dataset.heroStyle")
+        assert framed_style == "framed", f"Expected toggled heroStyle='framed', got {framed_style}"
+        shot_framed = cdp.call("Page.captureScreenshot", {"format": "png"})
+        out_framed = OUT_DIR / "pwa_desktop_framed_verify.png"
+        out_framed.write_bytes(base64.b64decode(shot_framed["data"]))
+        print(f"5. Saved Framed White variant screenshot: {out_framed} (1280x800)")
+        cdp.eval_js("document.getElementById('cardStyleToggleBtn').click()")
+        time.sleep(0.35)
+        restored_style = cdp.eval_js("document.body.dataset.heroStyle")
+        assert restored_style == "overlay", f"Expected restored heroStyle='overlay', got {restored_style}"
+
         # Capture screenshots at Desktop (1280x800), Tablet (1024x768), and Phone (390x844) while active
         for name, w, h, mobile in [
             ("pwa_desktop_verify.png", 1280, 800, False),

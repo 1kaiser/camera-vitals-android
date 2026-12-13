@@ -24,6 +24,7 @@ import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -72,6 +74,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -94,6 +97,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as ComposeSize
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
@@ -123,10 +127,16 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
-private val AppBg = Color(0xFF0B1220)
-private val CardBg = Color(0xFF111B2E)
-private val CardBorder = Color(0xFF24344F)
-private val MutedText = Color(0xFF94A3B8)
+private val AppBg = Color(0xFFF3F5F9)
+private val CardBg = Color(0xFFFFFFFF)
+private val CardBorder = Color(0xFFEAECEF)
+private val SoftPillBg = Color(0xFFF3F4F6)
+private val InkPrimary = Color(0xFF181411)
+private val MutedText = Color(0xFF6B7280)
+private val EspressoPill = Color(0xFF4A372B)
+private val EspressoDeep = Color(0xFF2B1F18)
+private val ThermalGoldTop = Color(0xFFC97A0C)
+private val ThermalGoldBot = Color(0xFF8E4C04)
 
 @Composable
 fun VitalsScreen(
@@ -149,23 +159,43 @@ fun VitalsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(CardBg)
+                        .border(1.dp, CardBorder)
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Camera Vitals + Thermal",
-                            color = Color.White,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
+                            color = InkPrimary,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "General Wellness & Research Only • 100% On-Device",
+                            text = "Wellness & Research Only • 100% On-Device",
                             color = MutedText,
                             fontSize = 11.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = viewModel::toggleHeroCardStyle,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, CardBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = SoftPillBg,
+                            contentColor = InkPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                        modifier = Modifier.height(30.dp)
+                    ) {
+                        Text(
+                            text = if (state.immersiveHeroCard) "Card: Overlay" else "Card: Framed",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                     state.snapshot?.let { snap ->
@@ -175,9 +205,12 @@ fun VitalsScreen(
                             ?: 0.0
                         Text(
                             text = "${"%.1f".format(fps)} FPS • ${"%.1f".format(snap.elapsedSec)}/${snap.targetDurationSec.toInt()}s",
-                            color = FaceCyan,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .background(EspressoPill, CircleShape)
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }
@@ -191,14 +224,16 @@ fun VitalsScreen(
                     ) {
                         Card(
                             colors = CardDefaults.cardColors(containerColor = CardBg),
-                            shape = RoundedCornerShape(14.dp)
+                            border = BorderStroke(1.dp, CardBorder),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                            shape = RoundedCornerShape(28.dp)
                         ) {
                             Column(
-                                modifier = Modifier.padding(20.dp),
+                                modifier = Modifier.padding(22.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Text("Camera Permission Needed", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                                Text("Camera Permission Needed", color = InkPrimary, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                                 Text(
                                     "Camera Vitals computes finger PPG, facial rPPG, chest motion, and USB thermal airflow locally without uploading video.",
                                     color = MutedText,
@@ -206,7 +241,8 @@ fun VitalsScreen(
                                 )
                                 Button(
                                     onClick = onRequestPermission,
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7), contentColor = Color.White)
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(containerColor = EspressoPill, contentColor = Color.White)
                                 ) {
                                     Text("Grant Camera Access")
                                 }
@@ -296,375 +332,558 @@ private fun CameraPane(
         }
     }
 
-    Card(
+    Column(
         modifier = modifier,
-        colors = CardDefaults.cardColors(containerColor = CardBg),
-        shape = RoundedCornerShape(14.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        // Card 1: Clean Framed White Controls Card (Profile Bar + Modes + Sensors)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = CardBg),
+            border = BorderStroke(1.dp, CardBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+            shape = RoundedCornerShape(24.dp)
         ) {
-            // Row 0: On-Device Multi-Person Profile Bar
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFF0A1120), RoundedCornerShape(10.dp))
-                    .border(1.dp, CardBorder, RoundedCornerShape(10.dp))
-                    .padding(horizontal = 8.dp, vertical = 5.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                Box(
+                // Row 0: On-Device Multi-Person Profile Bar
+                Row(
                     modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(Color(0xFF1E293B)),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .background(SoftPillBg, RoundedCornerShape(16.dp))
+                        .border(1.dp, CardBorder, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (avatarBitmap != null) {
-                        Image(
-                            bitmap = avatarBitmap.asImageBitmap(),
-                            contentDescription = "Profile photo",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    } else {
-                        Icon(
-                            Icons.Default.Person,
-                            contentDescription = null,
-                            tint = FaceCyan,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-
-                Box {
-                    Text(
-                        text = "${activeProfile?.name ?: ProfileSlugHelper.DEFAULT_PROFILE_NAME} ▾",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
+                    Box(
                         modifier = Modifier
-                            .clickable { showProfileMenu = true }
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    )
-                    DropdownMenu(
-                        expanded = showProfileMenu,
-                        onDismissRequest = { showProfileMenu = false }
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFE5E7EB))
+                            .border(1.5.dp, EspressoPill, CircleShape),
+                        contentAlignment = Alignment.Center
                     ) {
-                        state.profiles.forEach { p ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (p.id == activeProfile?.id) "✓ ${p.name}" else p.name,
-                                        fontSize = 13.sp
-                                    )
-                                },
-                                onClick = {
-                                    viewModel.selectProfile(p, lock = true)
-                                    showProfileMenu = false
-                                }
+                        if (avatarBitmap != null) {
+                            Image(
+                                bitmap = avatarBitmap.asImageBitmap(),
+                                contentDescription = "Profile photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                Icons.Default.Person,
+                                contentDescription = null,
+                                tint = EspressoPill,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
-                }
 
-                Row(
-                    modifier = Modifier
-                        .background(
-                            if (state.profileLocked) Color(0xFF1E293B) else Color(0xFF0F291E),
-                            RoundedCornerShape(12.dp)
+                    Box {
+                        Text(
+                            text = "${activeProfile?.name ?: ProfileSlugHelper.DEFAULT_PROFILE_NAME} ▾",
+                            color = InkPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .clickable { showProfileMenu = true }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
                         )
-                        .clickable {
-                            if (state.profileLocked) {
-                                viewModel.unlockAutoProfile()
-                            } else if (activeProfile != null) {
-                                viewModel.selectProfile(activeProfile, lock = true)
+                        DropdownMenu(
+                            expanded = showProfileMenu,
+                            onDismissRequest = { showProfileMenu = false }
+                        ) {
+                            state.profiles.forEach { p ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (p.id == activeProfile?.id) "✓ ${p.name}" else p.name,
+                                            fontSize = 13.sp
+                                        )
+                                    },
+                                    onClick = {
+                                        viewModel.selectProfile(p, lock = true)
+                                        showProfileMenu = false
+                                    }
+                                )
                             }
                         }
-                        .padding(horizontal = 6.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Icon(
-                        if (state.profileLocked) Icons.Default.Lock else Icons.Default.LockOpen,
-                        contentDescription = null,
-                        tint = if (state.profileLocked) ThermalAmber else RrEmerald,
-                        modifier = Modifier.size(12.dp)
-                    )
-                    val matchText = when {
-                        state.profileLocked -> "Locked"
-                        state.profileMatchConfidence != null -> "Auto ${(state.profileMatchConfidence * 100).toInt()}%"
-                        else -> "Auto"
                     }
-                    Text(matchText, color = Color.White, fontSize = 10.sp)
+
+                    Row(
+                        modifier = Modifier
+                            .background(
+                                if (state.profileLocked) EspressoPill else Color(0xFFECFDF5),
+                                CircleShape
+                            )
+                            .clickable {
+                                if (state.profileLocked) {
+                                    viewModel.unlockAutoProfile()
+                                } else if (activeProfile != null) {
+                                    viewModel.selectProfile(activeProfile, lock = true)
+                                }
+                            }
+                            .padding(horizontal = 7.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            if (state.profileLocked) Icons.Default.Lock else Icons.Default.LockOpen,
+                            contentDescription = null,
+                            tint = if (state.profileLocked) Color.White else RrEmerald,
+                            modifier = Modifier.size(11.dp)
+                        )
+                        val matchText = when {
+                            state.profileLocked -> "Locked"
+                            state.profileMatchConfidence != null -> "Auto ${(state.profileMatchConfidence * 100).toInt()}%"
+                            else -> "Auto"
+                        }
+                        Text(
+                            matchText,
+                            color = if (state.profileLocked) Color.White else Color(0xFF047857),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Spacer(Modifier.weight(1f))
+
+                    OutlinedButton(
+                        onClick = { showEnrollDialog = true },
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, CardBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = CardBg,
+                            contentColor = InkPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(13.dp))
+                        Spacer(Modifier.width(3.dp))
+                        Text("Enroll", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
+
+                    OutlinedButton(
+                        onClick = { showDbDialog = true },
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, CardBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = CardBg,
+                            contentColor = InkPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                        modifier = Modifier.height(28.dp)
+                    ) {
+                        Text("DB (${state.profileSessions.size})", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
 
-                Spacer(Modifier.weight(1f))
-
-                OutlinedButton(
-                    onClick = { showEnrollDialog = true },
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.height(28.dp)
+                // Row 1: Measurement Mode Pill Tabs
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(13.dp))
-                    Spacer(Modifier.width(3.dp))
-                    Text("Enroll", fontSize = 11.sp)
+                    ModeChip("Finger PPG", MeasurementMode.FINGER_PPG, state.mode, viewModel::selectMode)
+                    ModeChip("Dual HR+RR", MeasurementMode.DUAL_WEBCAM_RPPG_RR, state.mode, viewModel::selectMode)
+                    ModeChip("Chest RR", MeasurementMode.RESPIRATORY_ONLY, state.mode, viewModel::selectMode)
+                    ModeChip("Thermal RR", MeasurementMode.THERMAL_ONLY, state.mode, viewModel::selectMode)
                 }
 
-                OutlinedButton(
-                    onClick = { showDbDialog = true },
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
-                    modifier = Modifier.height(28.dp)
+                // Row 2: Explicit Front/Back Camera Facing + USB Thermal + Orientation + Raw Save
+                val pillColors = FilterChipDefaults.filterChipColors(
+                    containerColor = SoftPillBg,
+                    labelColor = InkPrimary,
+                    selectedContainerColor = EspressoPill,
+                    selectedLabelColor = Color.White,
+                    selectedLeadingIconColor = Color.White
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("DB (${state.profileSessions.size})", fontSize = 11.sp)
-                }
-            }
+                    if (state.mode != MeasurementMode.THERMAL_ONLY) {
+                        FilterChip(
+                            selected = state.useFrontCamera,
+                            enabled = state.mode != MeasurementMode.FINGER_PPG,
+                            shape = CircleShape,
+                            colors = pillColors,
+                            onClick = { viewModel.setCameraFacing(true) },
+                            label = { Text("Front Cam", fontSize = 11.sp) }
+                        )
+                        FilterChip(
+                            selected = !state.useFrontCamera,
+                            shape = CircleShape,
+                            colors = pillColors,
+                            onClick = { viewModel.setCameraFacing(false) },
+                            label = { Text("Back Cam", fontSize = 11.sp) }
+                        )
+                    }
 
-            // Row 1: Measurement Mode Chips
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ModeChip("Finger PPG", MeasurementMode.FINGER_PPG, state.mode, viewModel::selectMode)
-                ModeChip("Dual HR+RR", MeasurementMode.DUAL_WEBCAM_RPPG_RR, state.mode, viewModel::selectMode)
-                ModeChip("Chest RR", MeasurementMode.RESPIRATORY_ONLY, state.mode, viewModel::selectMode)
-                ModeChip("Thermal RR", MeasurementMode.THERMAL_ONLY, state.mode, viewModel::selectMode)
-            }
+                    if (!state.useFrontCamera && state.hasBackFlash && state.mode != MeasurementMode.THERMAL_ONLY) {
+                        IconButton(onClick = viewModel::toggleTorch, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                if (state.torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
+                                contentDescription = "Toggle flash",
+                                tint = if (state.torchEnabled) ThermalAmber else MutedText
+                            )
+                        }
+                    }
 
-            // Row 2: Explicit Front/Back Camera Facing + Auto-Track + USB Thermal + Orientation + Raw Save
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (state.mode != MeasurementMode.THERMAL_ONLY) {
                     FilterChip(
-                        selected = state.useFrontCamera,
-                        enabled = state.mode != MeasurementMode.FINGER_PPG,
-                        onClick = { viewModel.setCameraFacing(true) },
-                        label = { Text("Front Cam", fontSize = 11.sp) }
-                    )
-                    FilterChip(
-                        selected = !state.useFrontCamera,
-                        onClick = { viewModel.setCameraFacing(false) },
-                        label = { Text("Back Cam", fontSize = 11.sp) }
-                    )
-                }
-
-                if (state.mode != MeasurementMode.FINGER_PPG) {
-                    FilterChip(
-                        selected = state.autoTrackEnabled,
-                        onClick = { viewModel.setAutoTrack(!state.autoTrackEnabled) },
+                        selected = state.thermalSnapshot.isStreaming,
+                        shape = CircleShape,
+                        colors = pillColors,
+                        onClick = viewModel::connectOrDisconnectThermal,
+                        leadingIcon = {
+                            Icon(
+                                Icons.Default.Thermostat,
+                                contentDescription = null,
+                                tint = if (state.thermalSnapshot.isStreaming) Color.White else ThermalAmber,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        },
                         label = {
                             Text(
-                                if (state.autoTrackEnabled) "Auto-Track" else "Manual ROI",
+                                if (state.thermalSnapshot.isStreaming) {
+                                    "${"%.1f".format(state.thermalSnapshot.centerTempC)}°C"
+                                } else {
+                                    "USB Thermal"
+                                },
                                 fontSize = 11.sp
                             )
                         }
                     )
-                }
 
-                if (!state.useFrontCamera && state.hasBackFlash && state.mode != MeasurementMode.THERMAL_ONLY) {
-                    IconButton(onClick = viewModel::toggleTorch) {
-                        Icon(
-                            if (state.torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
-                            contentDescription = "Toggle flash",
-                            tint = if (state.torchEnabled) ThermalAmber else MutedText
-                        )
+                    if (state.thermalSnapshot.isStreaming) {
+                        IconButton(onClick = viewModel::rotateThermal90, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = "Rotate thermal 90°", tint = ThermalAmber)
+                        }
+                        IconButton(onClick = viewModel::toggleThermalMirror, modifier = Modifier.size(32.dp)) {
+                            Icon(
+                                Icons.Default.Flip,
+                                contentDescription = "Flip thermal",
+                                tint = if (state.thermalMirrorH) FaceCyan else MutedText
+                            )
+                        }
                     }
-                }
 
-                FilterChip(
-                    selected = state.thermalSnapshot.isStreaming,
-                    onClick = viewModel::connectOrDisconnectThermal,
-                    leadingIcon = {
+                    Button(
+                        onClick = viewModel::toggleThermalRecording,
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (state.thermalRecording.isRecording) Color(0xFFBE123C) else EspressoPill,
+                            contentColor = Color.White
+                        )
+                    ) {
                         Icon(
-                            Icons.Default.Thermostat,
+                            if (state.thermalRecording.isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
                             contentDescription = null,
-                            tint = if (state.thermalSnapshot.isStreaming) ThermalAmber else MutedText
+                            tint = if (state.thermalRecording.isRecording) Color.White else Color(0xFFFDA4AF),
+                            modifier = Modifier.size(13.dp)
                         )
-                    },
-                    label = {
+                        Spacer(Modifier.width(4.dp))
                         Text(
-                            if (state.thermalSnapshot.isStreaming) {
-                                "${"%.1f".format(state.thermalSnapshot.centerTempC)}°C"
+                            if (state.thermalRecording.isRecording) {
+                                "REC ${state.thermalRecording.framesSaved}"
                             } else {
-                                "USB Thermal"
+                                "Save .raw"
                             },
-                            fontSize = 11.sp
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
-                )
-
-                if (state.thermalSnapshot.isStreaming) {
-                    IconButton(onClick = viewModel::rotateThermal90) {
-                        Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = "Rotate thermal 90°", tint = ThermalAmber)
-                    }
-                    IconButton(onClick = viewModel::toggleThermalMirror) {
-                        Icon(
-                            Icons.Default.Flip,
-                            contentDescription = "Flip thermal",
-                            tint = if (state.thermalMirrorH) FaceCyan else MutedText
-                        )
-                    }
-                }
-
-                Button(
-                    onClick = viewModel::toggleThermalRecording,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (state.thermalRecording.isRecording) Color(0xFFDC2626) else Color(0xFF1E293B),
-                        contentColor = Color.White
-                    )
-                ) {
-                    Icon(
-                        if (state.thermalRecording.isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
-                        contentDescription = null,
-                        tint = if (state.thermalRecording.isRecording) Color.White else HrRose
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        if (state.thermalRecording.isRecording) {
-                            "REC ${state.thermalRecording.framesSaved}"
-                        } else {
-                            "Save .raw"
-                        },
-                        fontSize = 11.sp
-                    )
                 }
             }
+        }
 
-            // CameraX + Live USB Thermal Stage
-            val stageHeightMod = if (compact) Modifier.height(210.dp) else Modifier.aspectRatio(4f / 3f)
-            Box(
+        // Card 2: Pinterest Dual-Archetype Hero Card (Overlay Hero vs Framed White)
+        val isOverlay = state.immersiveHeroCard
+        val isThermalWarm = state.mode == MeasurementMode.THERMAL_ONLY || thermalLive
+        val scrimTop = if (isThermalWarm) ThermalGoldTop else EspressoPill
+        val scrimBot = if (isThermalWarm) ThermalGoldBot else EspressoDeep
+        val stageHeightMod = if (compact) Modifier.height(215.dp) else Modifier.aspectRatio(4f / 3f)
+        val heroModeTitle = when (state.mode) {
+            MeasurementMode.FINGER_PPG -> "Contact Finger PPG"
+            MeasurementMode.DUAL_WEBCAM_RPPG_RR -> "Dual Front/Back (HR + RR)"
+            MeasurementMode.RESPIRATORY_ONLY -> "Torso Respiratory Rate"
+            MeasurementMode.THERMAL_ONLY -> "Thermal Airflow RR"
+        }
+        val heroBadgeText = state.snapshot?.let { snap ->
+            val fps = snap.heartRate?.effectiveFps ?: snap.respRate?.effectiveFps ?: snap.thermalRespRate?.effectiveFps ?: 0.0
+            "${"%.1f".format(fps)} FPS • ${"%.0f".format(snap.elapsedSec)}s"
+        } ?: if (state.thermalSnapshot.isStreaming) {
+            "${"%.1f".format(state.thermalSnapshot.centerTempC)}°C"
+        } else {
+            "30s"
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = if (isOverlay) scrimBot else CardBg),
+            border = BorderStroke(1.dp, if (isOverlay) Color(0x1F181411) else CardBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 5.dp),
+            shape = RoundedCornerShape(28.dp)
+        ) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(stageHeightMod)
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF060A13))
-                    .border(1.dp, CardBorder, RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
+                    .padding(if (isOverlay) 0.dp else 12.dp)
             ) {
-                when {
-                    state.mode == MeasurementMode.THERMAL_ONLY -> {
-                        ThermalStageView(
-                            state = state,
-                            onDragThermal = viewModel::updateThermalRoiCenter,
-                            onConnectClick = viewModel::connectOrDisconnectThermal,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                    thermalLive -> {
-                        Row(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight(),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(modifier = Modifier.aspectRatio(4f / 3f).fillMaxSize()) {
-                                    CameraPreviewAndAnalyzer(
-                                        useFrontCamera = state.useFrontCamera,
-                                        torchEnabled = state.torchEnabled,
-                                        state = state,
-                                        viewModel = viewModel
-                                    )
-                                    RoiOverlayCanvas(
-                                        state = state,
-                                        onDragFace = viewModel::updateFaceRoiCenter,
-                                        onDragTorso = viewModel::updateTorsoRoiCenter
-                                    )
-                                }
-                            }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(stageHeightMod)
+                        .clip(if (isOverlay) RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp) else RoundedCornerShape(18.dp))
+                        .background(Color(0xFF14171C))
+                        .then(if (isOverlay) Modifier else Modifier.border(1.dp, CardBorder, RoundedCornerShape(18.dp))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    when {
+                        state.mode == MeasurementMode.THERMAL_ONLY -> {
                             ThermalStageView(
                                 state = state,
                                 onDragThermal = viewModel::updateThermalRoiCenter,
                                 onConnectClick = viewModel::connectOrDisconnectThermal,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxHeight()
+                                modifier = Modifier.fillMaxSize()
                             )
                         }
+                        thermalLive -> {
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(modifier = Modifier.aspectRatio(4f / 3f).fillMaxSize()) {
+                                        CameraPreviewAndAnalyzer(
+                                            useFrontCamera = state.useFrontCamera,
+                                            torchEnabled = state.torchEnabled,
+                                            state = state,
+                                            viewModel = viewModel
+                                        )
+                                        RoiOverlayCanvas(
+                                            state = state,
+                                            onDragFace = viewModel::updateFaceRoiCenter,
+                                            onDragTorso = viewModel::updateTorsoRoiCenter
+                                        )
+                                    }
+                                }
+                                ThermalStageView(
+                                    state = state,
+                                    onDragThermal = viewModel::updateThermalRoiCenter,
+                                    onConnectClick = viewModel::connectOrDisconnectThermal,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                )
+                            }
+                        }
+                        else -> {
+                            Box(
+                                modifier = Modifier
+                                    .aspectRatio(4f / 3f)
+                                    .fillMaxSize()
+                            ) {
+                                CameraPreviewAndAnalyzer(
+                                    useFrontCamera = state.useFrontCamera,
+                                    torchEnabled = state.torchEnabled,
+                                    state = state,
+                                    viewModel = viewModel
+                                )
+                                RoiOverlayCanvas(
+                                    state = state,
+                                    onDragFace = viewModel::updateFaceRoiCenter,
+                                    onDragTorso = viewModel::updateTorsoRoiCenter
+                                )
+                            }
+                        }
                     }
-                    else -> {
+
+                    if (isOverlay) {
                         Box(
                             modifier = Modifier
-                                .aspectRatio(4f / 3f)
-                                .fillMaxSize()
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(34.dp)
+                                .background(Brush.verticalGradient(listOf(Color.Transparent, scrimTop))),
+                            contentAlignment = Alignment.BottomCenter
                         ) {
-                            CameraPreviewAndAnalyzer(
-                                useFrontCamera = state.useFrontCamera,
-                                torchEnabled = state.torchEnabled,
-                                state = state,
-                                viewModel = viewModel
-                            )
-                            RoiOverlayCanvas(
-                                state = state,
-                                onDragFace = viewModel::updateFaceRoiCenter,
-                                onDragTorso = viewModel::updateTorsoRoiCenter
+                            HeroModeDots(
+                                activeMode = state.mode,
+                                activeColor = Color.White,
+                                inactiveColor = Color.White.copy(alpha = 0.42f),
+                                modifier = Modifier.padding(bottom = 4.dp)
                             )
                         }
                     }
                 }
-            }
 
-            // Start/Stop + Continuous Toggle
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    onClick = viewModel::startOrStopMeasurement,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (state.isMeasuring) Color(0xFFE11D48) else Color(0xFF0284C7),
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier.weight(1f)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (isOverlay) {
+                                Modifier
+                                    .background(Brush.verticalGradient(listOf(scrimTop, scrimBot)))
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                            } else {
+                                Modifier.padding(start = 4.dp, end = 4.dp, top = 10.dp, bottom = 2.dp)
+                            }
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(if (state.isMeasuring) "Stop Measurement" else "Start 30s Capture")
-                }
+                    if (!isOverlay) {
+                        HeroModeDots(
+                            activeMode = state.mode,
+                            activeColor = EspressoPill,
+                            inactiveColor = Color(0xFFD1D5DB),
+                            modifier = Modifier.align(Alignment.CenterHorizontally)
+                        )
+                    }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Loop", color = MutedText, fontSize = 12.sp)
-                    Spacer(Modifier.width(4.dp))
-                    Switch(
-                        checked = state.continuous,
-                        onCheckedChange = viewModel::setContinuous
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = heroModeTitle,
+                            color = if (isOverlay) Color.White else InkPrimary,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = heroBadgeText,
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .background(
+                                    if (isOverlay) Color(0x99181411) else EspressoPill,
+                                    CircleShape
+                                )
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+
+                    Text(
+                        text = state.statusText,
+                        color = if (isOverlay) Color.White.copy(alpha = 0.88f) else MutedText,
+                        fontSize = 12.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (state.mode != MeasurementMode.FINGER_PPG) {
+                            val tagBg = if (isOverlay) {
+                                if (state.autoTrackEnabled) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.16f)
+                            } else {
+                                if (state.autoTrackEnabled) Color(0xFFECFDF5) else SoftPillBg
+                            }
+                            val tagFg = if (isOverlay) Color.White else {
+                                if (state.autoTrackEnabled) Color(0xFF047857) else InkPrimary
+                            }
+                            Text(
+                                text = if (state.autoTrackEnabled) "Auto-Track: On" else "Manual ROI",
+                                color = tagFg,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .background(tagBg, CircleShape)
+                                    .clickable { viewModel.setAutoTrack(!state.autoTrackEnabled) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .background(
+                                    if (isOverlay) Color.White.copy(alpha = 0.20f) else SoftPillBg,
+                                    CircleShape
+                                )
+                                .clickable { viewModel.setContinuous(!state.continuous) }
+                                .padding(horizontal = 10.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Text(
+                                text = "Loop",
+                                color = if (isOverlay) Color.White else InkPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Switch(
+                                checked = state.continuous,
+                                onCheckedChange = viewModel::setContinuous
+                            )
+                        }
+                    }
+
+                    LinearProgressIndicator(
+                        progress = { (state.snapshot?.progress ?: 0.0).toFloat() },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape),
+                        color = if (isOverlay) Color.White else EspressoPill,
+                        trackColor = if (isOverlay) Color.White.copy(alpha = 0.22f) else SoftPillBg
+                    )
+
+                    Button(
+                        onClick = viewModel::startOrStopMeasurement,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = when {
+                                isOverlay && state.isMeasuring -> Color(0xFFFFE4E6)
+                                isOverlay -> Color.White
+                                state.isMeasuring -> Color(0xFFBE123C)
+                                else -> EspressoPill
+                            },
+                            contentColor = when {
+                                isOverlay && state.isMeasuring -> Color(0xFF9F1239)
+                                isOverlay -> InkPrimary
+                                else -> Color.White
+                            }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        Text(
+                            text = if (state.isMeasuring) "Stop Measurement" else "Start 30s Capture",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
-
-            LinearProgressIndicator(
-                progress = { (state.snapshot?.progress ?: 0.0).toFloat() },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(4.dp)),
-                color = RrEmerald,
-                trackColor = Color(0xFF1E293B)
-            )
-
-            Text(
-                text = state.statusText,
-                color = MutedText,
-                fontSize = 12.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
         }
     }
 
@@ -672,8 +891,8 @@ private fun CameraPane(
         AlertDialog(
             onDismissRequest = { showEnrollDialog = false },
             containerColor = CardBg,
-            titleContentColor = Color.White,
-            textContentColor = Color.White,
+            titleContentColor = InkPrimary,
+            textContentColor = InkPrimary,
             title = { Text("Enroll Person Profile", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -702,15 +921,19 @@ private fun CameraPane(
                                 enrollName = ""
                             },
                             enabled = state.hasLiveFacePatch,
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = EspressoPill, contentColor = Color.White),
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("Capture Live", fontSize = 12.sp)
                         }
                         OutlinedButton(
                             onClick = { photoPicker.launch("image/*") },
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, CardBorder),
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("Pick Gallery Photo", fontSize = 12.sp)
+                            Text("Pick Photo", color = InkPrimary, fontSize = 12.sp)
                         }
                     }
                     if (!state.hasLiveFacePatch) {
@@ -735,8 +958,8 @@ private fun CameraPane(
         AlertDialog(
             onDismissRequest = { showDbDialog = false },
             containerColor = CardBg,
-            titleContentColor = Color.White,
-            textContentColor = Color.White,
+            titleContentColor = InkPrimary,
+            textContentColor = InkPrimary,
             title = { Text("On-Device Person Vitals DB", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -749,6 +972,7 @@ private fun CameraPane(
                     ) {
                         FilterChip(
                             selected = state.showAllProfilesHistory,
+                            shape = CircleShape,
                             onClick = { viewModel.toggleAllProfilesHistory(!state.showAllProfilesHistory) },
                             label = { Text("All People", fontSize = 11.sp) }
                         )
@@ -757,6 +981,7 @@ private fun CameraPane(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 FilterChip(
                                     selected = isSelected,
+                                    shape = CircleShape,
                                     onClick = {
                                         viewModel.toggleAllProfilesHistory(false)
                                         viewModel.selectProfile(prof, lock = true)
@@ -798,8 +1023,12 @@ private fun CameraPane(
                                 }.joinToString(" • ").ifEmpty { "No vitals lock" }
                                 Text(
                                     text = "${dbTimeFmt.format(Date(s.timestampMs))} • ${s.profileName} [${s.mode}]\n$vitalsStr",
-                                    color = Color.White,
-                                    fontSize = 11.sp
+                                    color = InkPrimary,
+                                    fontSize = 11.sp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(SoftPillBg, RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
                                 )
                             }
                         }
@@ -808,7 +1037,7 @@ private fun CameraPane(
             },
             confirmButton = {
                 TextButton(onClick = viewModel::exportActiveProfileHistoryCsv) {
-                    Text("Export CSV", color = RrEmerald)
+                    Text("Export CSV", color = RrEmerald, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -932,6 +1161,36 @@ private fun ThermalStageView(
 }
 
 @Composable
+private fun HeroModeDots(
+    activeMode: MeasurementMode,
+    activeColor: Color,
+    inactiveColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val modes = listOf(
+        MeasurementMode.DUAL_WEBCAM_RPPG_RR,
+        MeasurementMode.RESPIRATORY_ONLY,
+        MeasurementMode.FINGER_PPG,
+        MeasurementMode.THERMAL_ONLY
+    )
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        modes.forEach { m ->
+            val selected = m == activeMode
+            Box(
+                modifier = Modifier
+                    .width(if (selected) 14.dp else 6.dp)
+                    .height(6.dp)
+                    .background(if (selected) activeColor else inactiveColor, CircleShape)
+            )
+        }
+    }
+}
+
+@Composable
 private fun ModeChip(
     label: String,
     mode: MeasurementMode,
@@ -940,8 +1199,21 @@ private fun ModeChip(
 ) {
     FilterChip(
         selected = mode == activeMode,
+        shape = CircleShape,
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = SoftPillBg,
+            labelColor = MutedText,
+            selectedContainerColor = EspressoPill,
+            selectedLabelColor = Color.White
+        ),
+        border = FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = mode == activeMode,
+            borderColor = CardBorder,
+            selectedBorderColor = EspressoPill
+        ),
         onClick = { onSelect(mode) },
-        label = { Text(label, fontSize = 12.sp) }
+        label = { Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold) }
     )
 }
 
@@ -1232,15 +1504,25 @@ private fun MetricsPane(
 
         Card(
             colors = CardDefaults.cardColors(containerColor = CardBg),
-            shape = RoundedCornerShape(14.dp)
+            border = BorderStroke(1.dp, CardBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+            shape = RoundedCornerShape(28.dp)
         ) {
-            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("Filtered Waveforms (HR / RGB RR / Thermal)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Text("${"%.2f".format(state.computeMs)} ms/f", color = MutedText, fontSize = 11.sp)
+                    Text("Filtered Waveforms (HR / RGB RR / Thermal)", color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${"%.2f".format(state.computeMs)} ms/f",
+                        color = MutedText,
+                        fontSize = 11.sp,
+                        modifier = Modifier
+                            .background(SoftPillBg, CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
                 }
                 VitalsWaveformCanvas(
                     hrWave = hr?.waveform ?: FloatArray(0),
@@ -1252,10 +1534,12 @@ private fun MetricsPane(
 
         Card(
             colors = CardDefaults.cardColors(containerColor = CardBg),
-            shape = RoundedCornerShape(14.dp)
+            border = BorderStroke(1.dp, CardBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+            shape = RoundedCornerShape(28.dp)
         ) {
-            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("FFT Power Spectra (HR, RGB RR & Thermal RR)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("FFT Power Spectra (HR, RGB RR & Thermal RR)", color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 VitalsSpectrumCanvas(
                     hrHz = hr?.spectrumHz ?: FloatArray(0),
                     hrPower = hr?.spectrumPower ?: FloatArray(0),
@@ -1269,9 +1553,11 @@ private fun MetricsPane(
 
         Card(
             colors = CardDefaults.cardColors(containerColor = CardBg),
-            shape = RoundedCornerShape(14.dp)
+            border = BorderStroke(1.dp, CardBorder),
+            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+            shape = RoundedCornerShape(28.dp)
         ) {
-            Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -1279,27 +1565,36 @@ private fun MetricsPane(
                 ) {
                     Text(
                         "History (${state.activeProfile?.name ?: "Guest"})",
-                        color = Color.White,
+                        color = InkPrimary,
                         fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold
+                        fontWeight = FontWeight.Bold
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         OutlinedButton(
-                            onClick = viewModel::exportActiveProfileHistoryCsv
+                            onClick = viewModel::exportActiveProfileHistoryCsv,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, CardBorder),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(30.dp)
                         ) {
-                            Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.padding(end = 4.dp))
-                            Text("Person CSV", fontSize = 11.sp)
+                            Icon(Icons.Default.Download, contentDescription = null, tint = InkPrimary, modifier = Modifier.size(13.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Person CSV", color = InkPrimary, fontSize = 11.sp)
                         }
                         OutlinedButton(
                             onClick = viewModel::exportCsv,
-                            enabled = state.snapshot != null
+                            enabled = state.snapshot != null,
+                            shape = CircleShape,
+                            border = BorderStroke(1.dp, CardBorder),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 2.dp),
+                            modifier = Modifier.height(30.dp)
                         ) {
-                            Text("Run CSV", fontSize = 11.sp)
+                            Text("Run CSV", color = InkPrimary, fontSize = 11.sp)
                         }
                     }
                 }
                 state.lastExportMessage?.let {
-                    Text(it, color = RrEmerald, fontSize = 11.sp)
+                    Text(it, color = RrEmerald, fontSize = 11.sp, fontWeight = FontWeight.Medium)
                 }
                 if (state.profileSessions.isEmpty() && state.history.isEmpty()) {
                     Text("No completed captures yet for this profile.", color = MutedText, fontSize = 12.sp)
@@ -1314,8 +1609,12 @@ private fun MetricsPane(
                             }.joinToString(" • ")
                             Text(
                                 text = "${timeFmt.format(Date(s.timestampMs))} [${s.profileName}]: $parts",
-                                color = Color.White,
-                                fontSize = 11.sp
+                                color = InkPrimary,
+                                fontSize = 11.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(SoftPillBg, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     } else {
@@ -1327,8 +1626,12 @@ private fun MetricsPane(
                             }.joinToString(" • ")
                             Text(
                                 text = "${r.mode.id}: $parts",
-                                color = Color.White,
-                                fontSize = 12.sp
+                                color = InkPrimary,
+                                fontSize = 12.sp,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(SoftPillBg, RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     }
@@ -1348,32 +1651,66 @@ private fun KpiMetricCard(
     subtitle: String,
     modifier: Modifier = Modifier
 ) {
-    val badgeColor = when (quality) {
-        SignalQualityLevel.GOOD -> RrEmerald
-        SignalQualityLevel.FAIR -> ThermalAmber
-        SignalQualityLevel.POOR -> HrRose
+    val badgeBg = when (quality) {
+        SignalQualityLevel.GOOD -> Color(0xFFECFDF5)
+        SignalQualityLevel.FAIR -> Color(0xFFFEF3C7)
+        SignalQualityLevel.POOR -> Color(0xFFFFE4E6)
+        null -> SoftPillBg
+    }
+    val badgeFg = when (quality) {
+        SignalQualityLevel.GOOD -> Color(0xFF047857)
+        SignalQualityLevel.FAIR -> Color(0xFFB45309)
+        SignalQualityLevel.POOR -> Color(0xFFBE123C)
         null -> MutedText
     }
     Card(
         modifier = modifier,
         colors = CardDefaults.cardColors(containerColor = CardBg),
-        shape = RoundedCornerShape(14.dp)
+        border = BorderStroke(1.dp, CardBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        shape = RoundedCornerShape(28.dp)
     ) {
-        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(title, color = MutedText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(quality?.name ?: "IDLE", color = badgeColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    title,
+                    color = InkPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = quality?.name ?: "IDLE",
+                    color = badgeFg,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .background(badgeBg, CircleShape)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                )
             }
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(value, color = accent, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.width(4.dp))
-                Text(unit, color = MutedText, fontSize = 11.sp, modifier = Modifier.padding(bottom = 5.dp))
+                Text(unit, color = MutedText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 5.dp))
             }
-            Text(subtitle, color = MutedText, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                text = subtitle,
+                color = Color(0xFF374151),
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .background(SoftPillBg, CircleShape)
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
+            )
         }
     }
 }
