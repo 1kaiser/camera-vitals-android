@@ -28,7 +28,7 @@ class RppgHeartRateEngine {
     fun elapsedSeconds(): Double = resampler.elapsedSeconds()
 
     fun addFaceRgbSample(timestampMs: Double, r: Double, g: Double, b: Double): Boolean {
-        val skinValid = r > 18.0 && g > 14.0 && b > 8.0 && !(r > 253.0 && g > 253.0 && b > 253.0)
+        val skinValid = r > 5.0 && g > 4.0 && b > 2.0 && !(r > 253.0 && g > 253.0 && b > 253.0)
         lastSkinOk = skinValid
         if (!skinValid) return false
         sampleCount++

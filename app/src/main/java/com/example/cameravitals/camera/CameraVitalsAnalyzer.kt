@@ -2,6 +2,7 @@ package com.example.cameravitals.camera
 
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.util.Range
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import com.example.cameravitals.core.FaceProfileMatcher
@@ -12,6 +13,9 @@ import com.example.cameravitals.core.TrackedBox
 import com.example.cameravitals.core.VitalsConstants
 import java.nio.ByteBuffer
 import java.util.Arrays
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -245,6 +249,25 @@ object Camera2FaceMapper {
 }
 
 /**
+ * Picks the highest camera AE target FPS range (preferring fixed max FPS e.g. [30, 30] over [5, 30],
+ * and [60, 60] over [30, 60] when available).
+ */
+object CameraFpsSelector {
+    fun selectMaxFpsPair(ranges: List<Pair<Int, Int>>): Pair<Int, Int>? {
+        return ranges
+            .asSequence()
+            .filter { (lo, hi) -> hi in 15..240 && lo in 1..hi }
+            .maxWithOrNull(compareBy<Pair<Int, Int>> { it.second }.thenBy { it.first })
+    }
+
+    fun selectMaxFpsRange(ranges: Array<Range<Int>>?): Range<Int>? {
+        if (ranges.isNullOrEmpty()) return null
+        val chosen = selectMaxFpsPair(ranges.map { it.lower to it.upper }) ?: return null
+        return Range(chosen.first, chosen.second)
+    }
+}
+
+/**
  * Zero-allocation YUV_420_888 CameraX analyzer extracting:
  * - 5 spatial RGB means (Full, Left, Right, Top, Bottom) in Finger PPG mode
  * - YCbCr skin-filtered Face RGB mean + gravity-vertical 80x96 Chest Y patch + auto-tracked face box in Dual/RR modes
@@ -266,9 +289,22 @@ class CameraVitalsAnalyzer(
     private val skinXs = FloatArray(48 * 36)
     private val skinYs = FloatArray(48 * 36)
     private var frameSeq: Int = 0
-    private var poseBitmap: Bitmap? = null
+    private val poseExecutor: ExecutorService? = if (poseDetector != null) {
+        Executors.newSingleThreadExecutor { r ->
+            Thread(r, "MediaPipePoseWorker").apply { isDaemon = true }
+        }
+    } else null
+    private val poseBusy = AtomicBoolean(false)
     private var posePixels: IntArray? = null
-    private var latestPoseResult: PoseDetectionResult? = null
+    @Volatile private var latestPoseResult: PoseDetectionResult? = null
+    @Volatile private var closed: Boolean = false
+    private var lastPoseSubmitWallMs: Long = 0L
+    private var consecutivePoseMisses: Int = 0
+
+    fun close() {
+        closed = true
+        poseExecutor?.shutdown()
+    }
 
     override fun analyze(image: ImageProxy) {
         try {
@@ -324,18 +360,41 @@ class CameraVitalsAnalyzer(
                 MeasurementMode.DUAL_WEBCAM_RPPG_RR, MeasurementMode.RESPIRATORY_ONLY -> {
                     val seq = frameSeq++
                     val mirror = mirrorProvider()
-                    if (poseDetector != null && (seq % 2 == 0)) {
-                        val bmp = fillUprightPoseBitmap(
-                            uprightAspect, w, h, rot, mirror,
-                            yBuf, yRowStride, yPixStride,
-                            uBuf, uRowStride, uPixStride,
-                            vBuf, vRowStride, vPixStride
-                        )
-                        val poseRes = poseDetector.detectFromUprightBitmap(bmp, timestampMs.toLong())
-                        if (poseRes != null) {
-                            latestPoseResult = poseRes
-                        } else if (seq % 6 == 0) {
-                            latestPoseResult = null
+                    if (poseDetector != null && !closed && poseExecutor != null) {
+                        val nowWallMs = System.currentTimeMillis()
+                        if (nowWallMs - lastPoseSubmitWallMs >= 120L && poseBusy.compareAndSet(false, true)) {
+                            lastPoseSubmitWallMs = nowWallMs
+                            val poseBmp = createUprightPoseBitmapCopy(
+                                uprightAspect, w, h, rot, mirror,
+                                yBuf, yRowStride, yPixStride,
+                                uBuf, uRowStride, uPixStride,
+                                vBuf, vRowStride, vPixStride
+                            )
+                            val tsLong = timestampMs.toLong()
+                            try {
+                                poseExecutor.execute {
+                                    try {
+                                        if (closed) return@execute
+                                        val poseRes = poseDetector.detectFromUprightBitmap(poseBmp, tsLong)
+                                        if (poseRes != null) {
+                                            latestPoseResult = poseRes
+                                            consecutivePoseMisses = 0
+                                        } else if (++consecutivePoseMisses >= 4) {
+                                            latestPoseResult = null
+                                        }
+                                    } finally {
+                                        if (!poseBmp.isRecycled) {
+                                            poseBmp.recycle()
+                                        }
+                                        poseBusy.set(false)
+                                    }
+                                }
+                            } catch (_: Throwable) {
+                                if (!poseBmp.isRecycled) {
+                                    poseBmp.recycle()
+                                }
+                                poseBusy.set(false)
+                            }
                         }
                     }
 
@@ -599,7 +658,7 @@ class CameraVitalsAnalyzer(
         )
     }
 
-    private fun fillUprightPoseBitmap(
+    private fun createUprightPoseBitmapCopy(
         uprightAspect: Float,
         w: Int,
         h: Int,
@@ -609,16 +668,8 @@ class CameraVitalsAnalyzer(
         uBuf: ByteBuffer, uRowStride: Int, uPixStride: Int,
         vBuf: ByteBuffer, vRowStride: Int, vPixStride: Int
     ): Bitmap {
-        val bw = if (uprightAspect >= 1f) 240 else (240f * uprightAspect).roundToInt().coerceIn(144, 240)
-        val bh = if (uprightAspect >= 1f) (240f / uprightAspect).roundToInt().coerceIn(144, 240) else 240
-        var bmp = poseBitmap
-        if (bmp == null || bmp.isRecycled || bmp.width != bw || bmp.height != bh) {
-            if (bmp != null && !bmp.isRecycled) {
-                bmp.recycle()
-            }
-            bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-            poseBitmap = bmp
-        }
+        val bw = if (uprightAspect >= 1f) 160 else (160f * uprightAspect).roundToInt().coerceIn(96, 160)
+        val bh = if (uprightAspect >= 1f) (160f / uprightAspect).roundToInt().coerceIn(96, 160) else 160
         var pxBuf = posePixels
         if (pxBuf == null || pxBuf.size != bw * bh) {
             pxBuf = IntArray(bw * bh)
@@ -644,8 +695,7 @@ class CameraVitalsAnalyzer(
                 pxBuf[rowOff + px] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
             }
         }
-        bmp.setPixels(pxBuf, 0, bw, 0, 0, bw, bh)
-        return bmp
+        return Bitmap.createBitmap(pxBuf, bw, bh, Bitmap.Config.ARGB_8888)
     }
 
     private fun extractFacePatchRgb32(

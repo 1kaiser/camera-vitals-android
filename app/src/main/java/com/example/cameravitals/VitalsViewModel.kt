@@ -121,6 +121,8 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
     private var activeTrackedPose: HeadPose? = null
     private var matchStreakId: String? = null
     private var matchStreakCount: Int = 0
+    private var lastPreviewUiUpdateWallMs: Long = 0L
+    private var lastSnapshotUiUpdateWallMs: Long = 0L
 
     private val thermalRecorder = ThermalFrameRecorder(application)
     val thermalManager = ThermalCameraManager(application, ::onThermalFrameArrived)
@@ -219,6 +221,8 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         activeTrackedPose = null
         latestIspFaceRect = null
         latestIspFaceWallMs = 0L
+        lastPreviewUiUpdateWallMs = 0L
+        lastSnapshotUiUpdateWallMs = 0L
         _uiState.update {
             if (it.mode == MeasurementMode.FINGER_PPG && useFront) return@update it
             it.copy(
@@ -399,6 +403,8 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         prevHeadPoseTsMs = null
         prevRawPoseRef = null
         activeTrackedPose = null
+        lastPreviewUiUpdateWallMs = 0L
+        lastSnapshotUiUpdateWallMs = 0L
         _uiState.update {
             it.copy(
                 isMeasuring = false,
@@ -423,6 +429,8 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         prevHeadPoseTsMs = null
         prevRawPoseRef = null
         activeTrackedPose = null
+        lastPreviewUiUpdateWallMs = 0L
+        lastSnapshotUiUpdateWallMs = 0L
         thermalResetRequested.set(true)
         lastThermalSessionDirPath = if (thermalRecorder.isRecording()) {
             thermalRecorder.getStats().sessionDirPath.takeIf { it.isNotBlank() }
@@ -463,12 +471,14 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         }
         val currentPose = activeTrackedPose
 
-        // Update Auto-Track Face -> Chest geometry during both preview and live capture
+        val nowWallMs = System.currentTimeMillis()
+        // Update Auto-Track Face -> Chest geometry during both preview and live capture (UI throttled to >= 60ms)
         if ((payload.mode == MeasurementMode.DUAL_WEBCAM_RPPG_RR || payload.mode == MeasurementMode.RESPIRATORY_ONLY) &&
             state.autoTrackEnabled
         ) {
             val detected = payload.detectedFaceBox
-            if (detected != null) {
+            if (detected != null && nowWallMs - lastPreviewUiUpdateWallMs >= 60L) {
+                lastPreviewUiUpdateWallMs = nowWallMs
                 val alpha = 0.22f
                 val targetFw = detected.w.coerceIn(0.16f, 0.45f)
                 val targetFh = detected.h.coerceIn(0.16f, 0.42f)
@@ -497,7 +507,8 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
                         poseMotionGated = currentPose?.motionGated == true
                     )
                 }
-            } else if (currentPose != state.headPose) {
+            } else if (currentPose != state.headPose && nowWallMs - lastPreviewUiUpdateWallMs >= 60L) {
+                lastPreviewUiUpdateWallMs = nowWallMs
                 _uiState.update {
                     it.copy(
                         headPose = currentPose,
@@ -505,7 +516,8 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             }
-        } else if (currentPose != state.headPose) {
+        } else if (currentPose != state.headPose && nowWallMs - lastPreviewUiUpdateWallMs >= 60L) {
+            lastPreviewUiUpdateWallMs = nowWallMs
             _uiState.update {
                 it.copy(
                     headPose = currentPose,
@@ -738,16 +750,21 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
             persistSessionRecord(snap)
         }
 
-        _uiState.update {
-            it.copy(
-                snapshot = snap,
-                computeMs = computeMs,
-                isMeasuring = nextMeasuring,
-                torchEnabled = nextTorch,
-                history = nextHistory,
-                thermalRecording = thermalRecorder.getStats(),
-                statusText = nextStatus
-            )
+        val nowWallMs = System.currentTimeMillis()
+        val forceEmit = shouldLogNow || !nextMeasuring || state.snapshot == null
+        if (forceEmit || nowWallMs - lastSnapshotUiUpdateWallMs >= 120L) {
+            lastSnapshotUiUpdateWallMs = nowWallMs
+            _uiState.update {
+                it.copy(
+                    snapshot = snap,
+                    computeMs = computeMs,
+                    isMeasuring = nextMeasuring,
+                    torchEnabled = nextTorch,
+                    history = nextHistory,
+                    thermalRecording = thermalRecorder.getStats(),
+                    statusText = nextStatus
+                )
+            }
         }
     }
 

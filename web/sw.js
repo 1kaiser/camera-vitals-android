@@ -1,4 +1,4 @@
-const CACHE_NAME = 'camera-vitals-pwa-v4';
+const CACHE_NAME = 'camera-vitals-pwa-v5';
 
 const PRECACHE_ASSETS = [
   './',

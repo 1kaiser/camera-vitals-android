@@ -1,6 +1,7 @@
 package com.example.cameravitals
 
 import com.example.cameravitals.camera.Camera2FaceMapper
+import com.example.cameravitals.camera.CameraFpsSelector
 import com.example.cameravitals.camera.FillCenterViewportMapper
 import com.example.cameravitals.camera.NormalizedRect
 import com.example.cameravitals.camera.UprightFrameMapper
@@ -394,5 +395,21 @@ class CameraRotationAndVitalsTest {
             chinX = 0.49f, chinY = 0.48f
         )
         assertTrue("Clockwise eye tilt must yield positive roll, got ${pose.rollDeg}", pose.rollDeg > 15.0)
+    }
+
+    @Test
+    fun cameraFpsSelectorPrefersHighestFixedFpsRange() {
+        assertEquals(
+            30 to 30,
+            CameraFpsSelector.selectMaxFpsPair(listOf(10 to 10, 15 to 15, 15 to 20, 20 to 20, 5 to 30, 30 to 30))
+        )
+        assertEquals(
+            60 to 60,
+            CameraFpsSelector.selectMaxFpsPair(listOf(5 to 30, 30 to 30, 30 to 60, 60 to 60))
+        )
+        assertEquals(
+            30 to 60,
+            CameraFpsSelector.selectMaxFpsPair(listOf(15 to 30, 30 to 30, 30 to 60))
+        )
     }
 }

@@ -88,7 +88,7 @@ export class WebcamController {
     const videoConstraints = {
       width: { ideal: 640 },
       height: { ideal: 480 },
-      frameRate: { ideal: 30, max: 60 },
+      frameRate: { ideal: 60 },
     };
     if (deviceId) {
       videoConstraints.deviceId = { exact: deviceId };
@@ -110,6 +110,11 @@ export class WebcamController {
     const caps = typeof this.videoTrack?.getCapabilities === 'function'
       ? this.videoTrack.getCapabilities()
       : {};
+    if (caps.frameRate?.max && caps.frameRate.max > 30) {
+      try {
+        await this.videoTrack.applyConstraints({ frameRate: { ideal: caps.frameRate.max } });
+      } catch (_) {}
+    }
     const settings = typeof this.videoTrack?.getSettings === 'function'
       ? this.videoTrack.getSettings()
       : {};

@@ -27,6 +27,8 @@ class VitalsSessionCoordinator(
     private var cachedThermalRr: ThermalRespRateEstimate? = null
     private var frameIndex = 0
     private var thermalFrameIndex = 0
+    private var lastHrEstimateTsMs = Double.NEGATIVE_INFINITY
+    private var lastRrEstimateTsMs = Double.NEGATIVE_INFINITY
 
     fun setMode(newMode: MeasurementMode) {
         if (mode != newMode) {
@@ -45,6 +47,16 @@ class VitalsSessionCoordinator(
         cachedThermalRr = null
         frameIndex = 0
         thermalFrameIndex = 0
+        lastHrEstimateTsMs = Double.NEGATIVE_INFINITY
+        lastRrEstimateTsMs = Double.NEGATIVE_INFINITY
+    }
+
+    private fun shouldRecomputeHr(timestampMs: Double): Boolean {
+        return cachedHr == null || timestampMs - lastHrEstimateTsMs >= 250.0 || timestampMs < lastHrEstimateTsMs
+    }
+
+    private fun shouldRecomputeRr(timestampMs: Double): Boolean {
+        return cachedRr == null || timestampMs - lastRrEstimateTsMs >= 250.0 || timestampMs < lastRrEstimateTsMs
     }
 
     fun pushFingerPpgRois(
@@ -57,15 +69,17 @@ class VitalsSessionCoordinator(
     ) {
         ppgEngine.addMultiRoiSample(timestampMs, fullRgb, leftRgb, rightRgb, topRgb, bottomRgb)
         frameIndex++
-        if (frameIndex % 5 == 0 || ppgEngine.elapsedSeconds() < 1.0) {
+        if (shouldRecomputeHr(timestampMs)) {
             cachedHr = ppgEngine.estimate(targetDurationSec)
+            lastHrEstimateTsMs = timestampMs
         }
     }
 
     fun pushFaceRgb(timestampMs: Double, r: Double, g: Double, b: Double) {
         rppgEngine.addFaceRgbSample(timestampMs, r, g, b)
-        if (frameIndex % 5 == 0 || rppgEngine.elapsedSeconds() < 1.0) {
+        if (shouldRecomputeHr(timestampMs)) {
             cachedHr = rppgEngine.estimate(targetDurationSec)
+            lastHrEstimateTsMs = timestampMs
         }
     }
 
@@ -77,16 +91,18 @@ class VitalsSessionCoordinator(
     ) {
         rrEngine.addLumaFrame(timestampMs, luma, boxDyPatchPx = boxDyPatchPx, motionGated = motionGated)
         frameIndex++
-        if (frameIndex % 5 == 0 || rrEngine.elapsedSeconds() < 1.0) {
+        if (shouldRecomputeRr(timestampMs)) {
             cachedRr = rrEngine.estimate(targetDurationSec)
+            lastRrEstimateTsMs = timestampMs
         }
     }
 
     fun pushTorsoLumaBytes(timestampMs: Double, lumaBytes: ByteArray) {
         rrEngine.addUnsignedByteLumaFrame(timestampMs, lumaBytes)
         frameIndex++
-        if (frameIndex % 5 == 0 || rrEngine.elapsedSeconds() < 1.0) {
+        if (shouldRecomputeRr(timestampMs)) {
             cachedRr = rrEngine.estimate(targetDurationSec)
+            lastRrEstimateTsMs = timestampMs
         }
     }
 

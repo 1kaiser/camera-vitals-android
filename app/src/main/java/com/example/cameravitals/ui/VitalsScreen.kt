@@ -5,10 +5,14 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.net.Uri
+import android.util.Log
+import android.util.Range
 import android.util.Size
 import android.view.Surface
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -117,6 +121,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.cameravitals.VitalsUiState
 import com.example.cameravitals.VitalsViewModel
 import com.example.cameravitals.camera.Camera2FaceMapper
+import com.example.cameravitals.camera.CameraFpsSelector
 import com.example.cameravitals.camera.CameraVitalsAnalyzer
 import com.example.cameravitals.camera.FillCenterViewportMapper
 import com.example.cameravitals.camera.MediaPipeFacePoseDetector
@@ -534,7 +539,7 @@ private fun FullScreenCaptureView(
         MeasurementMode.RESPIRATORY_ONLY -> "Chest Respiratory Rate"
         MeasurementMode.THERMAL_ONLY -> "Thermal Airflow RR"
     }
-    val fpsVal = hr?.effectiveFps ?: rr?.effectiveFps ?: thermalRr?.effectiveFps ?: 0.0
+    val fpsVal = listOfNotNull(hr?.effectiveFps, rr?.effectiveFps, thermalRr?.effectiveFps).maxOrNull() ?: 0.0
     val timingPill = if (snap != null) {
         "${"%.0f".format(fpsVal)} FPS • ${"%.0f".format(snap.elapsedSec)}/${snap.targetDurationSec.toInt()}s"
     } else {
@@ -1312,7 +1317,11 @@ private fun CameraPane(
             MeasurementMode.THERMAL_ONLY -> "Thermal Airflow RR"
         }
         val heroBadgeText = state.snapshot?.let { snap ->
-            val fps = snap.heartRate?.effectiveFps ?: snap.respRate?.effectiveFps ?: snap.thermalRespRate?.effectiveFps ?: 0.0
+            val fps = listOfNotNull(
+                snap.heartRate?.effectiveFps,
+                snap.respRate?.effectiveFps,
+                snap.thermalRespRate?.effectiveFps
+            ).maxOrNull() ?: 0.0
             "${"%.1f".format(fps)} FPS • ${"%.0f".format(snap.elapsedSec)}s"
         } ?: if (state.thermalSnapshot.isStreaming) {
             "${"%.1f".format(state.thermalSnapshot.centerTempC)}°C"
@@ -1887,6 +1896,7 @@ private fun CameraPreviewAndAnalyzer(
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     val activeArrayRef = remember { AtomicReference<Rect?>(null) }
+    val maxFpsRangeRef = remember { AtomicReference<Range<Int>?>(null) }
     val sensorOrientRef = remember { AtomicInteger(270) }
     val mirrorRef = remember { AtomicInteger(1) }
     mirrorRef.set(if (useFrontCamera) 1 else 0)
@@ -1908,6 +1918,7 @@ private fun CameraPreviewAndAnalyzer(
 
     DisposableEffect(Unit) {
         onDispose {
+            analyzer.close()
             analysisExecutor.shutdown()
             poseDetector.close()
         }
@@ -1923,8 +1934,41 @@ private fun CameraPreviewAndAnalyzer(
                 CameraSelector.DEFAULT_BACK_CAMERA
             }
 
-            val preview = Preview.Builder()
+            val targetFacing = if (useFrontCamera) {
+                CameraCharacteristics.LENS_FACING_FRONT
+            } else {
+                CameraCharacteristics.LENS_FACING_BACK
+            }
+            var selectedFpsRange: Range<Int>? = null
+            try {
+                val camMgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
+                if (camMgr != null) {
+                    for (camId in camMgr.cameraIdList) {
+                        val chars = camMgr.getCameraCharacteristics(camId)
+                        if (chars.get(CameraCharacteristics.LENS_FACING) == targetFacing) {
+                            val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                            selectedFpsRange = CameraFpsSelector.selectMaxFpsRange(ranges)
+                            break
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            }
+            maxFpsRangeRef.set(selectedFpsRange)
+            selectedFpsRange?.let {
+                Log.i("CameraVitals", "Selected max camera FPS range (front=$useFrontCamera): [${it.lower}, ${it.upper}]")
+            }
+
+            val previewBuilder = Preview.Builder()
                 .setTargetResolution(Size(640, 480))
+            if (selectedFpsRange != null) {
+                try {
+                    Camera2Interop.Extender(previewBuilder)
+                        .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, selectedFpsRange)
+                } catch (_: Exception) {
+                }
+            }
+            val preview = previewBuilder
                 .build()
                 .also { it.setSurfaceProvider(previewView.surfaceProvider) }
 
@@ -1934,6 +1978,9 @@ private fun CameraPreviewAndAnalyzer(
 
             try {
                 val c2Ext = Camera2Interop.Extender(analysisBuilder)
+                if (selectedFpsRange != null) {
+                    c2Ext.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, selectedFpsRange)
+                }
                 c2Ext.setCaptureRequestOption(
                     CaptureRequest.STATISTICS_FACE_DETECT_MODE,
                     CaptureRequest.STATISTICS_FACE_DETECT_MODE_SIMPLE
@@ -1990,12 +2037,13 @@ private fun CameraPreviewAndAnalyzer(
         try {
             val c2 = Camera2CameraControl.from(cam.cameraControl)
             val lock = state.isMeasuring && state.mode == MeasurementMode.FINGER_PPG
-            c2.setCaptureRequestOptions(
-                CaptureRequestOptions.Builder()
-                    .setCaptureRequestOption(android.hardware.camera2.CaptureRequest.CONTROL_AE_LOCK, lock)
-                    .setCaptureRequestOption(android.hardware.camera2.CaptureRequest.CONTROL_AWB_LOCK, lock)
-                    .build()
-            )
+            val optBuilder = CaptureRequestOptions.Builder()
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, lock)
+                .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, lock)
+            maxFpsRangeRef.get()?.let { fpsRange ->
+                optBuilder.setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, fpsRange)
+            }
+            c2.setCaptureRequestOptions(optBuilder.build())
         } catch (_: Exception) {
         }
     }
