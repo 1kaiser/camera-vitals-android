@@ -6,6 +6,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.cameravitals.camera.AnalyzedFramePayload
 import com.example.cameravitals.camera.NormalizedRect
+import com.example.cameravitals.core.BreakAdvisorEngine
+import com.example.cameravitals.core.BreakAdvisorSnapshot
+import com.example.cameravitals.core.BreathPhase
 import com.example.cameravitals.core.DualVitalsSnapshot
 import com.example.cameravitals.core.FaceProfileMatcher
 import com.example.cameravitals.core.HeadPose
@@ -86,6 +89,8 @@ data class VitalsUiState(
     val profileSessions: List<LoggedVitalsSession> = emptyList(),
     val showAllProfilesHistory: Boolean = false,
     val hasLiveFacePatch: Boolean = false,
+    val lowCpuDeskMode: Boolean = false,
+    val breakCoach: BreakAdvisorSnapshot = BreakAdvisorEngine().snapshot(),
     val snapshot: DualVitalsSnapshot? = null,
     val computeMs: Double = 0.0,
     val statusText: String = "Select Front/Back camera or connect USB thermal camera, then tap Start.",
@@ -98,11 +103,15 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
     private val coordinator = VitalsSessionCoordinator()
     private val profileDb = SqliteProfileDatabase(application)
     private val thermalTracker = ThermalFaceTracker()
+    private val breakAdvisor = BreakAdvisorEngine()
     private val tracePoints = ArrayList<TracePoint>(1200)
     private var savedThisRun = false
     private var nextContinuousLogSec = 30.0
     private var userManuallyStopped = false
     private var initializedDefaultMode = false
+    @Volatile private var lastSubjectSeenWallMs: Long = System.currentTimeMillis()
+    private var measurementStartedWallMs: Long = System.currentTimeMillis()
+    private var lastBaselinePersistWallMs: Long = 0L
 
     private var uprightTempBuf = FloatArray(Xtherm.PIXELS)
     private var lastThermalUpW = 0
@@ -148,11 +157,13 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
             val all = profileDb.listProfiles()
             val active = all.firstOrNull { it.id == def.id } ?: all.firstOrNull() ?: def
             val sessions = profileDb.listSessions(active.id, limit = 150)
+            breakAdvisor.reset(active.baselineRrBrMin ?: 0.0, active.baselineHrBpm ?: 0.0)
             _uiState.update {
                 it.copy(
                     profiles = all,
                     activeProfile = active,
-                    profileSessions = sessions
+                    profileSessions = sessions,
+                    breakCoach = breakAdvisor.snapshot()
                 )
             }
         }
@@ -248,8 +259,36 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleTorch() {
         _uiState.update {
-            if (it.useFrontCamera || !it.hasBackFlash) it else it.copy(torchEnabled = !it.torchEnabled)
+            if ((it.useFrontCamera && it.mode != MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR) || !it.hasBackFlash) {
+                it
+            } else {
+                it.copy(torchEnabled = !it.torchEnabled)
+            }
         }
+    }
+
+    fun toggleLowCpuDeskMode() {
+        _uiState.update { it.copy(lowCpuDeskMode = !it.lowCpuDeskMode) }
+    }
+
+    fun snoozeBreakSuggestion(durationSec: Double = 600.0) {
+        val bc = breakAdvisor.snooze(durationSec)
+        _uiState.update { it.copy(breakCoach = bc) }
+    }
+
+    fun dismissBreakSuggestion(cooldownSec: Double = 300.0) {
+        val bc = breakAdvisor.dismiss(cooldownSec)
+        _uiState.update { it.copy(breakCoach = bc) }
+    }
+
+    fun startBreakPacer(durationSec: Double = 60.0) {
+        val bc = breakAdvisor.startGuidedPacer(durationSec)
+        _uiState.update { it.copy(breakCoach = bc) }
+    }
+
+    fun stopBreakPacer() {
+        val bc = breakAdvisor.stopGuidedPacer()
+        _uiState.update { it.copy(breakCoach = bc) }
     }
 
     fun setContinuous(enabled: Boolean) {
@@ -440,6 +479,8 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         activeTrackedPose = null
         lastPreviewUiUpdateWallMs = 0L
         lastSnapshotUiUpdateWallMs = 0L
+        measurementStartedWallMs = System.currentTimeMillis()
+        lastSubjectSeenWallMs = measurementStartedWallMs
         thermalResetRequested.set(true)
         lastThermalSessionDirPath = if (thermalRecorder.isRecording()) {
             thermalRecorder.getStats().sessionDirPath.takeIf { it.isNotBlank() }
@@ -484,6 +525,11 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         val currentPose = activeTrackedPose
 
         val nowWallMs = System.currentTimeMillis()
+        if (payload.detectedFaceBox != null || recentIspFaceOrNull() != null) {
+            lastSubjectSeenWallMs = nowWallMs
+        } else if (payload.mode == MeasurementMode.FINGER_PPG && (_uiState.value.snapshot?.heartRate?.contactOk == true)) {
+            lastSubjectSeenWallMs = nowWallMs
+        }
         // Update Auto-Track Face -> Chest geometry during both preview and live capture (UI throttled to >= 60ms)
         if ((payload.mode == MeasurementMode.DUAL_WEBCAM_RPPG_RR || payload.mode == MeasurementMode.RESPIRATORY_ONLY) &&
             state.autoTrackEnabled
@@ -598,7 +644,7 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         }
 
         val computeMs = (System.nanoTime() - t0) / 1_000_000.0
-        publishSnapshot(computeMs)
+        publishSnapshot(computeMs, motionGated = state.poseMotionGated)
     }
 
     private fun onThermalFrameArrived(frame: ThermalFrameData) {
@@ -626,6 +672,9 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
 
         if (state.autoTrackEnabled) {
             val tr = thermalTracker.update(frame.timestampMs.toDouble(), uprightTempBuf, upW, upH)
+            if (tr.locked) {
+                lastSubjectSeenWallMs = System.currentTimeMillis()
+            }
             roiMeanC = tr.nostrilTempC
             refMeanC = tr.bgP20TempC
             motionGated = tr.motionGated
@@ -672,7 +721,7 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
             )
             val thermalComputeMs = (System.nanoTime() - t0) / 1_000_000.0
             if (state.mode == MeasurementMode.THERMAL_ONLY) {
-                publishSnapshot(thermalComputeMs)
+                publishSnapshot(thermalComputeMs, combinedMotionGated)
             }
         }
 
@@ -702,9 +751,45 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    private fun publishSnapshot(computeMs: Double) {
+    private fun publishSnapshot(computeMs: Double, motionGated: Boolean = false) {
         val state = _uiState.value
         val snap = coordinator.snapshot(forceRecompute = false)
+        val nowWallMs = System.currentTimeMillis()
+        val subjectPresent = (nowWallMs - measurementStartedWallMs < 3500L) ||
+            (nowWallMs - lastSubjectSeenWallMs <= 3500L) ||
+            (state.mode == MeasurementMode.FINGER_PPG && snap.heartRate?.contactOk == true) ||
+            (state.thermalSnapshot.isStreaming && state.thermalTrackerLocked)
+        val rrSrc = snap.respRate
+        val thmSrc = snap.thermalRespRate
+        val useThermal = thmSrc != null && (thmSrc.confidenceSqi >= 0.35 || rrSrc == null || rrSrc.breathsPerMin <= 0.0)
+        val chosenRr = if (useThermal) thmSrc?.breathsPerMin ?: 0.0 else rrSrc?.breathsPerMin ?: 0.0
+        val chosenSqi = if (useThermal) thmSrc?.confidenceSqi ?: 0.0 else rrSrc?.confidenceSqi ?: 0.0
+        val chosenBreaths = if (useThermal) thmSrc?.breathCount ?: 0 else rrSrc?.breathCount ?: 0
+        val chosenPhase = if (useThermal) thmSrc?.breathPhase ?: BreathPhase.IDLE else rrSrc?.breathPhase ?: BreathPhase.IDLE
+        val chosenInterval = if (useThermal) thmSrc?.lastBreathIntervalSec ?: 0.0 else rrSrc?.lastBreathIntervalSec ?: 0.0
+        val breakSnap = breakAdvisor.update(
+            timestampMs = nowWallMs.toDouble(),
+            subjectPresent = subjectPresent,
+            rrBrMin = chosenRr,
+            rrSqi = chosenSqi,
+            breathCount = chosenBreaths,
+            breathPhase = chosenPhase,
+            lastBreathIntervalSec = chosenInterval,
+            motionGated = motionGated || state.poseMotionGated || (rrSrc?.rigidMotionFlag == true),
+            hrBpm = snap.heartRate?.bpm ?: 0.0,
+            hrSqi = snap.heartRate?.confidenceSqi ?: 0.0,
+            thermalSwingC = thmSrc?.roiSwingTempC ?: Double.NaN
+        )
+
+        if (breakSnap.baselineReady && state.activeProfile != null && nowWallMs - lastBaselinePersistWallMs >= 60_000L) {
+            lastBaselinePersistWallMs = nowWallMs
+            val profId = state.activeProfile.id
+            val baseRr = breakSnap.baselineRrBrMin.takeIf { it > 0.0 }
+            val baseHr = breakSnap.baselineHrBpm.takeIf { it > 40.0 }
+            viewModelScope.launch(Dispatchers.IO) {
+                profileDb.updateProfileBaseline(profId, baseRr, baseHr)
+            }
+        }
 
         synchronized(tracePoints) {
             tracePoints.add(
@@ -763,13 +848,14 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
             persistSessionRecord(snap)
         }
 
-        val nowWallMs = System.currentTimeMillis()
-        val forceEmit = shouldLogNow || !nextMeasuring || state.snapshot == null
-        if (forceEmit || nowWallMs - lastSnapshotUiUpdateWallMs >= 120L) {
+        val uiIntervalMs = if (state.lowCpuDeskMode) 400L else 120L
+        val forceEmit = shouldLogNow || !nextMeasuring || state.snapshot == null || breakSnap.pacer.active
+        if (forceEmit || nowWallMs - lastSnapshotUiUpdateWallMs >= uiIntervalMs) {
             lastSnapshotUiUpdateWallMs = nowWallMs
             _uiState.update {
                 it.copy(
                     snapshot = snap,
+                    breakCoach = breakSnap,
                     computeMs = computeMs,
                     isMeasuring = nextMeasuring,
                     torchEnabled = nextTorch,
@@ -809,12 +895,14 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
             viewModelScope.launch(Dispatchers.IO) {
                 val filterId = if (_uiState.value.showAllProfilesHistory) null else target.id
                 val sessions = profileDb.listSessions(filterId, limit = 150)
+                breakAdvisor.reset(target.baselineRrBrMin ?: 0.0, target.baselineHrBpm ?: 0.0)
                 _uiState.update {
                     if (it.profileLocked) it
                     else it.copy(
                         activeProfile = target,
                         profileMatchConfidence = matched.score,
-                        profileSessions = sessions
+                        profileSessions = sessions,
+                        breakCoach = breakAdvisor.snapshot()
                     )
                 }
             }
@@ -854,12 +942,14 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch(Dispatchers.IO) {
             val filterId = if (_uiState.value.showAllProfilesHistory) null else profile.id
             val sessions = profileDb.listSessions(filterId, limit = 150)
+            breakAdvisor.reset(profile.baselineRrBrMin ?: 0.0, profile.baselineHrBpm ?: 0.0)
             _uiState.update {
                 it.copy(
                     activeProfile = profile,
                     profileLocked = lock,
                     profileMatchConfidence = null,
-                    profileSessions = sessions
+                    profileSessions = sessions,
+                    breakCoach = breakAdvisor.snapshot()
                 )
             }
         }
@@ -899,6 +989,7 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
             val all = profileDb.listProfiles()
             val filterId = if (_uiState.value.showAllProfilesHistory) null else profile.id
             val sessions = profileDb.listSessions(filterId, limit = 150)
+            breakAdvisor.reset(0.0, 0.0)
             _uiState.update {
                 it.copy(
                     profiles = all,
@@ -906,6 +997,7 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
                     profileLocked = true,
                     profileMatchConfidence = 1.0,
                     profileSessions = sessions,
+                    breakCoach = breakAdvisor.snapshot(),
                     lastExportMessage = "Enrolled $name (live face)"
                 )
             }
@@ -934,6 +1026,7 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
             val all = profileDb.listProfiles()
             val filterId = if (_uiState.value.showAllProfilesHistory) null else profile.id
             val sessions = profileDb.listSessions(filterId, limit = 150)
+            breakAdvisor.reset(0.0, 0.0)
             _uiState.update {
                 it.copy(
                     profiles = all,
@@ -941,6 +1034,7 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
                     profileLocked = true,
                     profileMatchConfidence = 1.0,
                     profileSessions = sessions,
+                    breakCoach = breakAdvisor.snapshot(),
                     lastExportMessage = "Enrolled $name from photo"
                 )
             }
@@ -959,11 +1053,13 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
             }
             val filterId = if (_uiState.value.showAllProfilesHistory) null else nextActive?.id
             val sessions = profileDb.listSessions(filterId, limit = 150)
+            breakAdvisor.reset(nextActive?.baselineRrBrMin ?: 0.0, nextActive?.baselineHrBpm ?: 0.0)
             _uiState.update {
                 it.copy(
                     profiles = all,
                     activeProfile = nextActive,
                     profileSessions = sessions,
+                    breakCoach = breakAdvisor.snapshot(),
                     lastExportMessage = "Deleted profile & sessions"
                 )
             }

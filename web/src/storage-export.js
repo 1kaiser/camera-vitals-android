@@ -9,6 +9,8 @@ export const DEFAULT_PROFILE = {
   name: 'Guest',
   avatarDataUrl: '',
   descriptorCsv: '',
+  baselineRrBrMin: null,
+  baselineHrBpm: null,
   createdAtMs: 0,
   isDefault: true,
 };
@@ -118,6 +120,36 @@ export async function saveProfile({ name, avatarDataUrl = '', descriptorCsv = ''
     tx.onerror = () => reject(tx.error);
   });
   return rec;
+}
+
+export async function updateProfileBaseline(profileId, baselineRrBrMin, baselineHrBpm) {
+  if (!profileId) return null;
+  try {
+    const db = await openDb();
+    if (!db) return null;
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE_PROFILES, 'readwrite');
+      const store = tx.objectStore(STORE_PROFILES);
+      const req = store.get(profileId);
+      let updated = null;
+      req.onsuccess = () => {
+        const rec = req.result || (profileId === 'guest' ? { ...DEFAULT_PROFILE, createdAtMs: Date.now() } : null);
+        if (!rec) return;
+        updated = {
+          ...rec,
+          baselineRrBrMin: Number.isFinite(baselineRrBrMin) && baselineRrBrMin > 0 ? baselineRrBrMin : (rec.baselineRrBrMin ?? null),
+          baselineHrBpm: Number.isFinite(baselineHrBpm) && baselineHrBpm > 0 ? baselineHrBpm : (rec.baselineHrBpm ?? null),
+          updatedAtMs: Date.now(),
+        };
+        store.put(updated);
+      };
+      tx.oncomplete = () => resolve(updated);
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch (err) {
+    console.warn('updateProfileBaseline failed:', err);
+    return null;
+  }
 }
 
 export async function deleteProfile(profileId) {

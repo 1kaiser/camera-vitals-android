@@ -29,11 +29,6 @@ if (typeof ArrayBuffer.isView === 'undefined') {
     }});
   }
 });
-if (typeof Math.log10 === 'undefined') {
-  Math.log10 = function (x) {
-    return Math.log(x) * Math.LOG10E;
-  };
-}
 if (typeof Math.hypot === 'undefined') {
   Math.hypot = function () {
     var y = 0;
@@ -45,6 +40,11 @@ if (typeof Math.hypot === 'undefined') {
       y += arguments[i] * arguments[i];
     }
     return Math.sqrt(y);
+  };
+}
+if (typeof Math.log10 === 'undefined') {
+  Math.log10 = function (x) {
+    return Math.log(x) * Math.LOG10E;
   };
 }
 //endregion
@@ -223,6 +223,9 @@ function coerceIn(_this__u8e3s4, minimumValue, maximumValue) {
     return maximumValue;
   return _this__u8e3s4;
 }
+function coerceAtLeast(_this__u8e3s4, minimumValue) {
+  return _this__u8e3s4 < minimumValue ? minimumValue : _this__u8e3s4;
+}
 function coerceIn_0(_this__u8e3s4, minimumValue, maximumValue) {
   if (minimumValue > maximumValue)
     throw IllegalArgumentException_init_$Create$_0('Cannot coerce value to an empty range: maximum ' + maximumValue + ' is less than minimum ' + minimumValue + '.');
@@ -235,7 +238,7 @@ function coerceIn_0(_this__u8e3s4, minimumValue, maximumValue) {
 function coerceAtMost(_this__u8e3s4, maximumValue) {
   return _this__u8e3s4 > maximumValue ? maximumValue : _this__u8e3s4;
 }
-function coerceAtLeast(_this__u8e3s4, minimumValue) {
+function coerceAtLeast_0(_this__u8e3s4, minimumValue) {
   return _this__u8e3s4 < minimumValue ? minimumValue : _this__u8e3s4;
 }
 function downTo(_this__u8e3s4, to) {
@@ -1930,6 +1933,10 @@ function equals_0(_this__u8e3s4, other, ignoreCase) {
   }
   return tmp;
 }
+function padStart(_this__u8e3s4, length, padChar) {
+  padChar = padChar === VOID ? _Char___init__impl__6a9atx(32) : padChar;
+  return toString_1(padStart_0(isCharSequence(_this__u8e3s4) ? _this__u8e3s4 : THROW_CCE(), length, padChar));
+}
 function isBlank(_this__u8e3s4) {
   var tmp$ret$0;
   $l$block: {
@@ -1987,6 +1994,25 @@ function indexOf(_this__u8e3s4, char, startIndex, ignoreCase) {
     tmp = _this__u8e3s4.indexOf(str, startIndex);
   }
   return tmp;
+}
+function padStart_0(_this__u8e3s4, length, padChar) {
+  padChar = padChar === VOID ? _Char___init__impl__6a9atx(32) : padChar;
+  if (length < 0)
+    throw IllegalArgumentException_init_$Create$_0('Desired length ' + length + ' is less than zero.');
+  if (length <= charSequenceLength(_this__u8e3s4))
+    return charSequenceSubSequence(_this__u8e3s4, 0, charSequenceLength(_this__u8e3s4));
+  var sb = StringBuilder_init_$Create$(length);
+  var inductionVariable = 1;
+  var last = length - charSequenceLength(_this__u8e3s4) | 0;
+  if (inductionVariable <= last)
+    do {
+      var i = inductionVariable;
+      inductionVariable = inductionVariable + 1 | 0;
+      sb.x1(padChar);
+    }
+     while (!(i === last));
+  sb.d(_this__u8e3s4);
+  return sb;
 }
 function split_0(_this__u8e3s4, delimiter, ignoreCase, limit) {
   requireNonNegativeLimit(limit);
@@ -2066,7 +2092,7 @@ function indexOfAny(_this__u8e3s4, chars, startIndex, ignoreCase) {
     // Inline function 'kotlin.js.asDynamic' call
     return _this__u8e3s4.indexOf(str, startIndex);
   }
-  var inductionVariable = coerceAtLeast(startIndex, 0);
+  var inductionVariable = coerceAtLeast_0(startIndex, 0);
   var last = get_lastIndex_0(_this__u8e3s4);
   if (inductionVariable <= last)
     do {
@@ -2198,7 +2224,7 @@ function get_lastIndex_0(_this__u8e3s4) {
 }
 function indexOf_1(_this__u8e3s4, other, startIndex, endIndex, ignoreCase, last) {
   last = last === VOID ? false : last;
-  var indices = !last ? numberRangeToNumber(coerceAtLeast(startIndex, 0), coerceAtMost(endIndex, charSequenceLength(_this__u8e3s4))) : downTo(coerceAtMost(startIndex, get_lastIndex_0(_this__u8e3s4)), coerceAtLeast(endIndex, 0));
+  var indices = !last ? numberRangeToNumber(coerceAtLeast_0(startIndex, 0), coerceAtMost(endIndex, charSequenceLength(_this__u8e3s4))) : downTo(coerceAtMost(startIndex, get_lastIndex_0(_this__u8e3s4)), coerceAtLeast_0(endIndex, 0));
   var tmp;
   if (typeof _this__u8e3s4 === 'string') {
     tmp = typeof other === 'string';
@@ -2297,6 +2323,7 @@ export {
   fromInt as fromInt1lka3ktyu79a4,
   modulo as modulo3mmbfwxzpcw3a,
   negate as negate12tprdg5pyd5t,
+  toNumber as toNumberlmbpvqo27r53,
   charArrayOf as charArrayOf27f4r3dozbrk1,
   charCodeAt as charCodeAt1yspne1d8erbm,
   initMetadataForClass as initMetadataForClassbxx6q50dy2s7,
@@ -2308,11 +2335,13 @@ export {
   toString_1 as toString1pkumu07cwy4m,
   roundToLong as roundToLong2s902lrwaad4n,
   round as round2mrvepag8eey0,
+  coerceAtLeast as coerceAtLeastklytehohcpeq,
   coerceIn as coerceIn1xblvmyr0tby6,
   coerceIn_0 as coerceIn10f36k81le1mm,
   equals as equals2v6cggk171b6e,
   indexOf as indexOf1xbs558u7wr52,
   isBlank as isBlank1dvkhjjvox3p0,
+  padStart as padStart36w1507hs626a,
   replace as replace3le3ie7l9k8aq,
   split as split3d3yeauc4rm2n,
   substring_0 as substring3saq8ornu0luv,

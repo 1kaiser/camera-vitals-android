@@ -86,6 +86,13 @@ export const {
     matchFaceDescriptorJson,
     evalHeadPoseFromMatrixJson,
     getVitalsSnapshotJson,
+    resetBreakAdvisor,
+    updateBreakAdvisorJson,
+    snoozeBreakAdvisorJson,
+    dismissBreakAdvisorJson,
+    startBreakPacerJson,
+    stopBreakPacerJson,
+    getBreakAdvisorJson,
     memory
 } = exports
 

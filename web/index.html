@@ -21,6 +21,7 @@
     <div class="badges">
       <button id="fullScreenBtn" class="btn btn-pill-ghost" type="button" title="Expand camera capture to full-screen edge-to-edge HUD">Full Screen</button>
       <button id="cardStyleToggleBtn" class="btn btn-pill-ghost" type="button" title="Switch hero card between Overlay and Framed White styles">Card: Overlay</button>
+      <button id="lowCpuDeskBtn" class="btn btn-pill-ghost" type="button" title="Throttle camera preview and skip heavy canvas chart redraws for quiet desktop monitoring">Desk Low-CPU: Off</button>
       <span id="backendBadge" class="badge badge-info">Worker: booting...</span>
       <span id="swBadge" class="badge badge-muted">Offline PWA: checking</span>
       <button id="installBtn" class="btn btn-pill-ghost hidden" type="button">Install App</button>
@@ -81,6 +82,7 @@
             <span id="fsProfilePill" class="fs-hud-pill">Guest • Auto</span>
             <button id="fsThermalPill" class="fs-hud-pill" type="button">Thermal</button>
             <button id="fsFacingPill" class="fs-hud-pill" type="button">Flip Cam</button>
+            <button id="fsBreakPill" class="fs-hud-pill" type="button">Coach: Ready</button>
           </div>
           <button id="exitFullScreenBtn" class="fs-hud-pill fs-hud-strong" type="button">Charts ✕</button>
         </div>
@@ -101,6 +103,18 @@
         </div>
 
         <div class="hero-scrim">
+          <div id="fsBreakBanner" class="fs-break-banner hidden">
+            <div class="fs-break-text">
+              <strong id="fsBreakTitle">Break Coach</strong>
+              <span id="fsBreakSub">Physiological recovery alert</span>
+            </div>
+            <div class="fs-break-actions">
+              <button id="fsBreakPacerBtn" class="fs-hud-pill fs-hud-strong" type="button">60s Pacer</button>
+              <button id="fsBreakSnoozeBtn" class="fs-hud-pill" type="button">Snooze</button>
+              <button id="fsBreakDismissBtn" class="fs-hud-pill" type="button">Dismiss</button>
+            </div>
+          </div>
+
           <div id="heroMetricsOverlay" class="hero-metrics-overlay">
             <div class="overlay-kpi-grid">
               <div id="overlayHrTile" class="overlay-kpi-tile">
@@ -216,6 +230,44 @@
           <div id="deltaMeta" class="kpi-meta">Pair both cameras for cross-check</div>
         </article>
       </div>
+
+      <article id="breakCoachCard" class="card break-card">
+        <div class="break-header">
+          <div class="break-title-wrap">
+            <span class="kpi-title">Respiration Break Coach</span>
+            <span id="breakStatusBadge" class="badge badge-muted">CALIBRATING</span>
+          </div>
+          <div class="break-header-actions">
+            <button id="breakNotifyBtn" class="btn btn-small" type="button" title="Enable native desktop OS break notifications">OS Alerts: Off</button>
+          </div>
+        </div>
+        <div id="breakHeadline" class="break-headline">Calibrating Resting Baseline (0%)</div>
+        <p id="breakDetail" class="break-detail">Strict physiological mode: learning personal resting RR (0/90s) with no fixed desk timer.</p>
+        <div class="break-pills">
+          <span id="breakBaselinePill" class="kpi-meta">Base: -- br/m</span>
+          <span id="breakDriftPill" class="kpi-meta">Drift: +0%</span>
+          <span id="breakApneaPill" class="kpi-meta">Pause: 0.0s • CV 0.00</span>
+          <span id="breakPresencePill" class="kpi-meta">Desk: Present (0s away)</span>
+        </div>
+        <div class="break-actions">
+          <button id="breakPacerBtn" class="btn btn-small btn-break-primary" type="button">Start 60s Pacer</button>
+          <button id="breakSnoozeBtn" class="btn btn-small" type="button">Snooze 10m</button>
+          <button id="breakDismissBtn" class="btn btn-small" type="button">Dismiss</button>
+        </div>
+        <div id="breakPacerPanel" class="pacer-panel hidden">
+          <div class="pacer-visual">
+            <div id="pacerRing" class="pacer-ring"></div>
+            <span id="pacerCountdown" class="pacer-countdown">60s</span>
+          </div>
+          <div class="pacer-copy">
+            <div id="pacerPhaseLabel" class="pacer-phase-label">Inhale slowly through nose (4s)</div>
+            <div class="pacer-sub-row">
+              <span id="pacerSyncBadge" class="badge badge-info">Sync --% • IDLE</span>
+              <button id="pacerStopBtn" class="btn btn-small" type="button">End Pacer</button>
+            </div>
+          </div>
+        </div>
+      </article>
 
       <article class="card chart-card">
         <div class="chart-header">

@@ -28,7 +28,9 @@ data class PersonProfile(
     val descriptorCsv: String,
     val avatarPath: String? = null,
     val createdAtMs: Long,
-    val updatedAtMs: Long
+    val updatedAtMs: Long,
+    val baselineRrBrMin: Double? = null,
+    val baselineHrBpm: Double? = null
 )
 
 /**
@@ -57,6 +59,7 @@ interface ProfileRepository {
     fun listProfiles(): List<PersonProfile>
     fun getProfile(profileId: String): PersonProfile?
     fun upsertProfile(profile: PersonProfile): PersonProfile
+    fun updateProfileBaseline(profileId: String, baselineRrBrMin: Double?, baselineHrBpm: Double?)
     fun deleteProfile(profileId: String): Boolean
     fun insertSession(session: LoggedVitalsSession): Long
     fun listSessions(profileId: String? = null, limit: Int = 200): List<LoggedVitalsSession>
@@ -128,7 +131,7 @@ class SqliteProfileDatabase(
 
     companion object {
         private const val DB_NAME = "camera_vitals_profiles.db"
-        private const val DB_VERSION = 1
+        private const val DB_VERSION = 2
         private const val TABLE_PROFILES = "profiles"
         private const val TABLE_SESSIONS = "sessions"
     }
@@ -143,7 +146,9 @@ class SqliteProfileDatabase(
                 descriptor_csv TEXT NOT NULL,
                 avatar_path TEXT,
                 created_at_ms INTEGER NOT NULL,
-                updated_at_ms INTEGER NOT NULL
+                updated_at_ms INTEGER NOT NULL,
+                baseline_rr_br_min REAL,
+                baseline_hr_bpm REAL
             )
             """.trimIndent()
         )
@@ -175,6 +180,10 @@ class SqliteProfileDatabase(
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            runCatching { db.execSQL("ALTER TABLE $TABLE_PROFILES ADD COLUMN baseline_rr_br_min REAL") }
+            runCatching { db.execSQL("ALTER TABLE $TABLE_PROFILES ADD COLUMN baseline_hr_bpm REAL") }
+        }
         onCreate(db)
     }
 
@@ -192,7 +201,7 @@ class SqliteProfileDatabase(
         val out = ArrayList<PersonProfile>()
         db.rawQuery(
             """
-            SELECT id, name, slug, descriptor_csv, avatar_path, created_at_ms, updated_at_ms
+            SELECT id, name, slug, descriptor_csv, avatar_path, created_at_ms, updated_at_ms, baseline_rr_br_min, baseline_hr_bpm
             FROM $TABLE_PROFILES
             ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, updated_at_ms DESC
             """.trimIndent(),
@@ -221,9 +230,34 @@ class SqliteProfileDatabase(
             put("avatar_path", profile.avatarPath)
             put("created_at_ms", profile.createdAtMs)
             put("updated_at_ms", profile.updatedAtMs)
+            if (profile.baselineRrBrMin != null && profile.baselineRrBrMin.isFinite()) {
+                put("baseline_rr_br_min", profile.baselineRrBrMin)
+            } else {
+                putNull("baseline_rr_br_min")
+            }
+            if (profile.baselineHrBpm != null && profile.baselineHrBpm.isFinite()) {
+                put("baseline_hr_bpm", profile.baselineHrBpm)
+            } else {
+                putNull("baseline_hr_bpm")
+            }
         }
         db.insertWithOnConflict(TABLE_PROFILES, null, values, SQLiteDatabase.CONFLICT_REPLACE)
         return profile
+    }
+
+    @Synchronized
+    override fun updateProfileBaseline(profileId: String, baselineRrBrMin: Double?, baselineHrBpm: Double?) {
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            if (baselineRrBrMin != null && baselineRrBrMin.isFinite() && baselineRrBrMin > 0.0) {
+                put("baseline_rr_br_min", baselineRrBrMin)
+            }
+            if (baselineHrBpm != null && baselineHrBpm.isFinite() && baselineHrBpm > 0.0) {
+                put("baseline_hr_bpm", baselineHrBpm)
+            }
+            put("updated_at_ms", System.currentTimeMillis())
+        }
+        db.update(TABLE_PROFILES, values, "id = ?", arrayOf(profileId))
     }
 
     @Synchronized
@@ -343,7 +377,7 @@ class SqliteProfileDatabase(
     private fun queryProfileById(db: SQLiteDatabase, id: String): PersonProfile? {
         db.rawQuery(
             """
-            SELECT id, name, slug, descriptor_csv, avatar_path, created_at_ms, updated_at_ms
+            SELECT id, name, slug, descriptor_csv, avatar_path, created_at_ms, updated_at_ms, baseline_rr_br_min, baseline_hr_bpm
             FROM $TABLE_PROFILES
             WHERE id = ?
             LIMIT 1
@@ -361,7 +395,9 @@ class SqliteProfileDatabase(
         descriptorCsv = c.getString(3).orEmpty(),
         avatarPath = if (c.isNull(4)) null else c.getString(4),
         createdAtMs = c.getLong(5),
-        updatedAtMs = c.getLong(6)
+        updatedAtMs = c.getLong(6),
+        baselineRrBrMin = if (c.columnCount > 7 && !c.isNull(7)) c.getDouble(7) else null,
+        baselineHrBpm = if (c.columnCount > 8 && !c.isNull(8)) c.getDouble(8) else null
     )
 
     private fun readSession(c: android.database.Cursor): LoggedVitalsSession = LoggedVitalsSession(

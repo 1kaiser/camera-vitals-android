@@ -380,6 +380,87 @@ def main():
             out_img.write_bytes(base64.b64decode(shot["data"]))
             print(f"5. Saved viewport screenshot: {out_img} ({w}x{h})")
 
+        # Verify Strict-Physiological Respiration Break Coach + Guided Pacer + Low-CPU + >=60s Away Reset
+        cdp.call("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+        assert cdp.eval_js("Boolean(document.getElementById('breakCoachCard'))"), "Missing #breakCoachCard"
+        assert cdp.eval_js("Boolean(window.__VITALS_DEBUG__.getState().breakCoach)"), "Missing breakCoach state"
+        live_cal_sec = cdp.eval_js("window.__VITALS_DEBUG__.getState().breakCoach?.baselineSampleSec || 0")
+        assert live_cal_sec > 2.0, f"Expected live calibration progress during stream, got {live_cal_sec}"
+
+        # Toggle Low-CPU Desk Mode on -> off cleanly
+        cdp.eval_js("document.getElementById('lowCpuDeskBtn').click()")
+        time.sleep(0.15)
+        assert cdp.eval_js("window.__VITALS_DEBUG__.getState().lowCpuDeskMode") is True
+        cdp.eval_js("document.getElementById('lowCpuDeskBtn').click()")
+        time.sleep(0.15)
+        assert cdp.eval_js("window.__VITALS_DEBUG__.getState().lowCpuDeskMode") is False
+
+        # Stop live camera capture before feeding deterministic synthetic break-coach timestamps
+        cdp.eval_js("document.getElementById('startStopBtn').click()")
+        time.sleep(0.35)
+        assert cdp.eval_js("window.__VITALS_DEBUG__.getState().isMeasuring") is False
+
+        bc_res = cdp.eval_js(
+            """
+            (async () => {
+              const d = window.__VITALS_DEBUG__;
+              await d.resetBreakAdvisorDebug(14.0, 68.0);
+              let t = 1000.0;
+              let breaths = 1;
+              await d.injectBreakAdvisorTick({ timestampMs: t, subjectPresent: true, rrBrMin: 14.0, rrSqi: 0.85, breathCount: breaths, breathPhase: 'INHALE', lastBreathIntervalSec: 4.2, motionGated: false, hrBpm: 68.0, hrSqi: 0.8 });
+              for (let k = 1; k <= 95; k++) {
+                t += 1000.0;
+                if (k % 3 === 0) breaths++;
+                await d.injectBreakAdvisorTick({ timestampMs: t, subjectPresent: true, rrBrMin: 18.8, rrSqi: 0.85, breathCount: breaths, breathPhase: 'EXHALE', lastBreathIntervalSec: 3.2, motionGated: false, hrBpm: 78.0, hrSqi: 0.8 });
+              }
+              const suggested = d.getState().breakCoach;
+              const headlineSuggest = document.getElementById('breakHeadline').textContent;
+              const hasSuggestClass = document.getElementById('breakCoachCard').classList.contains('break-suggested');
+
+              document.getElementById('breakPacerBtn').click();
+              await new Promise(r => setTimeout(r, 150));
+              for (let k = 1; k <= 10; k++) {
+                t += 1000.0;
+                const phase = (k % 10) < 4 ? 'INHALE' : 'EXHALE';
+                await d.injectBreakAdvisorTick({ timestampMs: t, subjectPresent: true, rrBrMin: 6.5, rrSqi: 0.85, breathCount: breaths + (k === 10 ? 1 : 0), breathPhase: phase, lastBreathIntervalSec: 9.2, motionGated: false, hrBpm: 64.0, hrSqi: 0.8 });
+              }
+              const pacingState = d.getState().breakCoach;
+              const pacerVisible = !document.getElementById('breakPacerPanel').classList.contains('hidden');
+              document.getElementById('pacerStopBtn').click();
+              await new Promise(r => setTimeout(r, 150));
+              const pacerHidden = document.getElementById('breakPacerPanel').classList.contains('hidden');
+
+              document.getElementById('breakSnoozeBtn').click();
+              await new Promise(r => setTimeout(r, 150));
+              const snoozedState = d.getState().breakCoach;
+
+              await d.resetBreakAdvisorDebug(14.0, 68.0);
+              t = 1000.0; breaths = 1;
+              await d.injectBreakAdvisorTick({ timestampMs: t, subjectPresent: true, rrBrMin: 14.0, rrSqi: 0.85, breathCount: breaths, breathPhase: 'INHALE', lastBreathIntervalSec: 4.2, motionGated: false, hrBpm: 68.0, hrSqi: 0.8 });
+              for (let k = 1; k <= 95; k++) {
+                t += 1000.0;
+                if (k % 3 === 0) breaths++;
+                await d.injectBreakAdvisorTick({ timestampMs: t, subjectPresent: true, rrBrMin: 19.0, rrSqi: 0.85, breathCount: breaths, breathPhase: 'EXHALE', lastBreathIntervalSec: 3.1, motionGated: false, hrBpm: 79.0, hrSqi: 0.8 });
+              }
+              for (let k = 1; k <= 65; k++) {
+                t += 1000.0;
+                await d.injectBreakAdvisorTick({ timestampMs: t, subjectPresent: false, rrBrMin: 0.0, rrSqi: 0.0, breathCount: breaths, breathPhase: 'IDLE', lastBreathIntervalSec: 0.0, motionGated: false, hrBpm: 0.0, hrSqi: 0.0 });
+              }
+              const awayResetState = d.getState().breakCoach;
+              return { suggested, headlineSuggest, hasSuggestClass, pacingState, pacerVisible, pacerHidden, snoozedState, awayResetState };
+            })()
+            """
+        )
+        assert bc_res["suggested"]["status"] == "SUGGESTED", f"Expected SUGGESTED, got {bc_res['suggested']}"
+        assert bc_res["suggested"]["reason"] == "ELEVATED_RR_DRIFT", f"Expected ELEVATED_RR_DRIFT, got {bc_res['suggested']}"
+        assert bc_res["hasSuggestClass"] and "Drift" in bc_res["headlineSuggest"], f"Break banner UI mismatch: {bc_res}"
+        assert bc_res["pacerVisible"] and bc_res["pacerHidden"], "Guided pacer visibility toggle failed"
+        assert bc_res["pacingState"]["pacer"]["syncRatio"] >= 0.85, f"Expected pacer sync >= 0.85, got {bc_res['pacingState']}"
+        assert bc_res["snoozedState"]["status"] == "SNOOZED", f"Expected SNOOZED, got {bc_res['snoozedState']}"
+        assert bc_res["awayResetState"]["status"] == "AWAY", f"Expected AWAY, got {bc_res['awayResetState']}"
+        assert bc_res["awayResetState"]["reason"] == "NONE" and bc_res["awayResetState"]["strainScore"] == 0.0, f"Away reset failed: {bc_res['awayResetState']}"
+        print("6. Break Coach verified E2E: live cal -> ELEVATED_RR_DRIFT -> 60s Pacer (sync>=0.85) -> SNOOZED -> >=60s AWAY auto-reset!")
+
         # Check JS console / uncaught exceptions
         errors = [
             e for e in cdp.events

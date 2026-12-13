@@ -1,5 +1,46 @@
 let api = null;
 let backendName = 'uninitialized';
+let lastBreakEvalMs = -1;
+let lastBreakCoach = null;
+
+function parseBreakJson(jsonStr) {
+  if (!jsonStr) return lastBreakCoach;
+  lastBreakCoach = JSON.parse(jsonStr);
+  return lastBreakCoach;
+}
+
+function updateBreakFromSnapshot(snap, msg) {
+  if (typeof api?.updateBreakAdvisorJson !== 'function') return lastBreakCoach;
+  const wallMs = Number.isFinite(msg.wallTimestampMs) ? msg.wallTimestampMs : msg.timestampMs;
+  if (!Number.isFinite(wallMs)) return lastBreakCoach;
+
+  const evalInterval = lastBreakCoach?.pacer?.active ? 180 : 450;
+  if (lastBreakEvalMs >= 0 && Math.abs(wallMs - lastBreakEvalMs) < evalInterval) {
+    return lastBreakCoach;
+  }
+  lastBreakEvalMs = wallMs;
+
+  const rr = snap.respRate;
+  const thm = snap.thermalRespRate;
+  const useThermal = thm && (thm.confidenceSqi >= 0.35 || !rr || rr.breathsPerMin <= 0);
+  const rrSrc = useThermal ? thm : rr;
+  const hr = snap.heartRate;
+
+  const jsonStr = api.updateBreakAdvisorJson(
+    wallMs,
+    msg.subjectPresent !== false,
+    rrSrc?.breathsPerMin || 0.0,
+    rrSrc?.confidenceSqi || 0.0,
+    rrSrc?.breathCount || 0,
+    rrSrc?.breathPhase || 'IDLE',
+    rrSrc?.lastBreathIntervalSec || 0.0,
+    Boolean(msg.motionGated || rr?.rigidMotionFlag),
+    hr?.bpm || 0.0,
+    hr?.confidenceSqi || 0.0,
+    thm?.roiSwingTempC ?? Number.NaN
+  );
+  return parseBreakJson(jsonStr);
+}
 
 async function loadCoreBackend() {
   if (api) return backendName;
@@ -40,7 +81,11 @@ self.onmessage = async (ev) => {
         msg.torsoWidth ?? 80,
         msg.torsoHeight ?? 96
       );
-      self.postMessage({ type: 'ready', backend });
+      if (typeof api.resetBreakAdvisor === 'function') {
+        lastBreakEvalMs = -1;
+        parseBreakJson(api.resetBreakAdvisor(msg.seedBaselineRr ?? 0.0, msg.seedBaselineHr ?? 0.0));
+      }
+      self.postMessage({ type: 'ready', backend, breakCoach: lastBreakCoach });
       return;
     }
 
@@ -52,6 +97,10 @@ self.onmessage = async (ev) => {
         msg.torsoWidth ?? 80,
         msg.torsoHeight ?? 96
       );
+      if (typeof api.resetBreakAdvisor === 'function') {
+        lastBreakEvalMs = -1;
+        parseBreakJson(api.resetBreakAdvisor(msg.seedBaselineRr ?? 0.0, msg.seedBaselineHr ?? 0.0));
+      }
     }
 
     if (msg.type === 'init') {
@@ -68,6 +117,67 @@ self.onmessage = async (ev) => {
     if (msg.type === 'reset') {
       api.resetVitalsSession();
       self.postMessage({ type: 'reset_done' });
+      return;
+    }
+
+    if (msg.type === 'break_reset') {
+      lastBreakEvalMs = -1;
+      if (typeof api.resetBreakAdvisor === 'function') {
+        parseBreakJson(api.resetBreakAdvisor(msg.seedBaselineRr ?? 0.0, msg.seedBaselineHr ?? 0.0));
+      }
+      self.postMessage({ type: 'break_state', requestId: msg.requestId || 0, breakCoach: lastBreakCoach });
+      return;
+    }
+
+    if (msg.type === 'break_tick') {
+      if (typeof api.updateBreakAdvisorJson === 'function') {
+        parseBreakJson(api.updateBreakAdvisorJson(
+          msg.timestampMs,
+          msg.subjectPresent !== false,
+          msg.rrBrMin ?? 0.0,
+          msg.rrSqi ?? 0.0,
+          msg.breathCount ?? 0,
+          msg.breathPhase || 'IDLE',
+          msg.lastBreathIntervalSec ?? 0.0,
+          Boolean(msg.motionGated),
+          msg.hrBpm ?? 0.0,
+          msg.hrSqi ?? 0.0,
+          msg.thermalSwingC ?? Number.NaN
+        ));
+      }
+      self.postMessage({ type: 'break_state', requestId: msg.requestId || 0, breakCoach: lastBreakCoach });
+      return;
+    }
+
+    if (msg.type === 'break_snooze') {
+      if (typeof api.snoozeBreakAdvisorJson === 'function') {
+        parseBreakJson(api.snoozeBreakAdvisorJson(msg.durationSec ?? 600.0));
+      }
+      self.postMessage({ type: 'break_state', requestId: msg.requestId || 0, breakCoach: lastBreakCoach });
+      return;
+    }
+
+    if (msg.type === 'break_dismiss') {
+      if (typeof api.dismissBreakAdvisorJson === 'function') {
+        parseBreakJson(api.dismissBreakAdvisorJson(msg.cooldownSec ?? 300.0));
+      }
+      self.postMessage({ type: 'break_state', requestId: msg.requestId || 0, breakCoach: lastBreakCoach });
+      return;
+    }
+
+    if (msg.type === 'break_pacer_start') {
+      if (typeof api.startBreakPacerJson === 'function') {
+        parseBreakJson(api.startBreakPacerJson(msg.durationSec ?? 60.0));
+      }
+      self.postMessage({ type: 'break_state', requestId: msg.requestId || 0, breakCoach: lastBreakCoach });
+      return;
+    }
+
+    if (msg.type === 'break_pacer_stop') {
+      if (typeof api.stopBreakPacerJson === 'function') {
+        parseBreakJson(api.stopBreakPacerJson());
+      }
+      self.postMessage({ type: 'break_state', requestId: msg.requestId || 0, breakCoach: lastBreakCoach });
       return;
     }
 
@@ -142,12 +252,15 @@ self.onmessage = async (ev) => {
     }
 
     const jsonStr = api.getVitalsSnapshotJson(Boolean(msg.forceRecompute));
+    const snap = JSON.parse(jsonStr);
+    const breakCoach = updateBreakFromSnapshot(snap, msg);
     const computeMs = performance.now() - t0;
     self.postMessage({
       type: 'snapshot',
       backend: backendName,
       computeMs,
-      snapshot: JSON.parse(jsonStr),
+      snapshot: snap,
+      breakCoach,
     });
   } catch (err) {
     self.postMessage({

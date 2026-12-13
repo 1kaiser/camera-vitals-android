@@ -426,4 +426,209 @@ class VitalsCoreTest {
         assertTrue(hr != null && abs(hr.bpm - 72.0) <= 1.0, "Expected PPG HR ~72 BPM, got ${hr?.bpm}")
         assertTrue(rr != null && abs(rr.breathsPerMin - 16.0) <= 0.8 && rr.breathCount >= 4, "Expected RR ~16 br/min, got $rr")
     }
+
+    @Test
+    fun breakAdvisorStrictPhysiologicalNeverTriggersOnLongCalmSession() {
+        val advisor = BreakAdvisorEngine()
+        var tMs = 0.0
+        var breaths = 0
+        var snap = advisor.snapshot()
+        // 90 minutes (5400s) of calm breathing at 14.0 br/min (~1 breath every 4.28s)
+        for (sec in 0..5400) {
+            tMs = sec * 1000.0
+            if (sec > 0 && sec % 4 == 0) {
+                breaths++
+            }
+            val phase = if ((sec % 4) < 2) BreathPhase.INHALE else BreathPhase.EXHALE
+            snap = advisor.update(
+                timestampMs = tMs,
+                subjectPresent = true,
+                rrBrMin = 14.0,
+                rrSqi = 0.85,
+                breathCount = breaths,
+                breathPhase = phase,
+                lastBreathIntervalSec = 4.28,
+                motionGated = false,
+                hrBpm = 68.0,
+                hrSqi = 0.82
+            )
+            assertTrue(
+                snap.status != BreakCoachStatus.SUGGESTED && snap.notificationSeq == 0,
+                "Strict physiological mode must not fire timed break during calm 90m session (t=$sec, status=${snap.status})"
+            )
+        }
+        assertTrue(snap.baselineReady, "Baseline should be calibrated after 90m")
+        assertTrue(abs(snap.baselineRrBrMin - 14.0) < 0.2, "Expected ~14.0 br/min baseline, got ${snap.baselineRrBrMin}")
+        assertTrue(snap.status == BreakCoachStatus.MONITORING, "Expected MONITORING, got ${snap.status}")
+        assertTrue(snap.reason == BreakTriggerReason.NONE, "Expected NONE reason, got ${snap.reason}")
+        assertTrue(snap.seatedActiveSec >= 5395.0, "Expected seatedActiveSec >= 5395, got ${snap.seatedActiveSec}")
+    }
+
+    @Test
+    fun breakAdvisorDetectsScreenApneaAndElevatedRrDriftWithMotionGating() {
+        val advisor = BreakAdvisorEngine()
+        var tMs = 0.0
+        var breaths = 0
+        var snap = advisor.snapshot()
+
+        // 1. Calibrate for 95s at 14.0 br/min
+        for (sec in 0..95) {
+            tMs = sec * 1000.0
+            if (sec > 0 && sec % 4 == 0) breaths++
+            snap = advisor.update(
+                timestampMs = tMs,
+                subjectPresent = true,
+                rrBrMin = 14.0,
+                rrSqi = 0.82,
+                breathCount = breaths,
+                breathPhase = if ((sec % 4) < 2) BreathPhase.INHALE else BreathPhase.EXHALE,
+                lastBreathIntervalSec = 4.25,
+                motionGated = false,
+                hrBpm = 68.0,
+                hrSqi = 0.80
+            )
+        }
+        assertTrue(snap.baselineReady && snap.status == BreakCoachStatus.MONITORING, "Expected ready baseline, got $snap")
+
+        // 2. Motion-gated noisy frames with 28 br/min & frozen breathCount must NOT trigger
+        for (k in 1..20) {
+            tMs += 1000.0
+            snap = advisor.update(
+                timestampMs = tMs,
+                subjectPresent = true,
+                rrBrMin = 28.0,
+                rrSqi = 0.85,
+                breathCount = breaths,
+                breathPhase = BreathPhase.IDLE,
+                lastBreathIntervalSec = 14.0,
+                motionGated = true,
+                hrBpm = 110.0,
+                hrSqi = 0.80
+            )
+            assertTrue(snap.notificationSeq == 0 && snap.status == BreakCoachStatus.MONITORING, "Motion-gated frame must not trigger: $snap")
+        }
+
+        // 3. Clean breath pause (screen apnea >= 10s -> confirmed after ~12s clean)
+        for (k in 1..13) {
+            tMs += 1000.0
+            snap = advisor.update(
+                timestampMs = tMs,
+                subjectPresent = true,
+                rrBrMin = 14.0,
+                rrSqi = 0.78,
+                breathCount = breaths,
+                breathPhase = BreathPhase.EXHALE,
+                lastBreathIntervalSec = 4.25,
+                motionGated = false,
+                hrBpm = 70.0,
+                hrSqi = 0.78
+            )
+        }
+        assertTrue(snap.status == BreakCoachStatus.SUGGESTED, "Expected SUGGESTED for apnea, got $snap")
+        assertTrue(snap.reason == BreakTriggerReason.SCREEN_APNEA, "Expected SCREEN_APNEA, got $snap")
+        assertTrue(snap.notificationSeq == 1, "Expected notificationSeq=1, got ${snap.notificationSeq}")
+
+        // 4. Snooze for 60s and resume calm breathing so apnea clears during snooze
+        snap = advisor.snooze(60.0)
+        assertTrue(snap.status == BreakCoachStatus.SNOOZED, "Expected SNOOZED, got $snap")
+        for (k in 1..65) {
+            tMs += 1000.0
+            if (k % 4 == 0) breaths++
+            snap = advisor.update(
+                timestampMs = tMs,
+                subjectPresent = true,
+                rrBrMin = 14.0,
+                rrSqi = 0.82,
+                breathCount = breaths,
+                breathPhase = if ((k % 4) < 2) BreathPhase.INHALE else BreathPhase.EXHALE,
+                lastBreathIntervalSec = 4.25,
+                motionGated = false,
+                hrBpm = 68.0,
+                hrSqi = 0.80
+            )
+        }
+        assertTrue(snap.status == BreakCoachStatus.MONITORING && snap.notificationSeq == 1, "Expected calm MONITORING after snooze, got $snap")
+
+        // 5. Sustained elevated RR drift (18.5 br/min vs ~14.0 baseline) -> triggers ELEVATED_RR_DRIFT (seq=2)
+        for (k in 1..100) {
+            tMs += 1000.0
+            if (k % 3 == 0) breaths++
+            snap = advisor.update(
+                timestampMs = tMs,
+                subjectPresent = true,
+                rrBrMin = 18.5,
+                rrSqi = 0.84,
+                breathCount = breaths,
+                breathPhase = if ((k % 3) == 0) BreathPhase.INHALE else BreathPhase.EXHALE,
+                lastBreathIntervalSec = 3.24,
+                motionGated = false,
+                hrBpm = 78.0,
+                hrSqi = 0.80
+            )
+        }
+        assertTrue(snap.status == BreakCoachStatus.SUGGESTED, "Expected SUGGESTED for RR drift, got $snap")
+        assertTrue(snap.reason == BreakTriggerReason.ELEVATED_RR_DRIFT, "Expected ELEVATED_RR_DRIFT, got $snap")
+        assertTrue(snap.notificationSeq == 2, "Expected notificationSeq=2, got ${snap.notificationSeq}")
+    }
+
+    @Test
+    fun breakAdvisorAwayAutoResetAndGuidedPacerBiofeedbackSync() {
+        val advisor = BreakAdvisorEngine()
+        advisor.reset(seedBaselineRr = 14.0, seedBaselineHr = 68.0)
+
+        // 1. Trigger sustained elevated RR drift
+        var tMs = 1000.0
+        var breaths = 1
+        var snap = advisor.update(tMs, true, 14.0, 0.8, breaths, BreathPhase.INHALE, 4.2, false)
+        for (k in 1..100) {
+            tMs += 1000.0
+            if (k % 3 == 0) breaths++
+            snap = advisor.update(tMs, true, 18.8, 0.85, breaths, BreathPhase.EXHALE, 3.2, false, 78.0, 0.80)
+        }
+        assertTrue(snap.status == BreakCoachStatus.SUGGESTED && snap.reason == BreakTriggerReason.ELEVATED_RR_DRIFT)
+
+        // 2. Run 60s guided pacer with matching live INHALE (0..4s) / EXHALE (4..10s) phases
+        snap = advisor.startGuidedPacer(60.0)
+        assertTrue(snap.status == BreakCoachStatus.PACING && snap.pacer.active)
+        var maxSyncSeen = 0.0
+        for (k in 1..59) {
+            tMs += 1000.0
+            val inCycle = k % 10
+            val matchedPhase = if (inCycle < 4) BreathPhase.INHALE else BreathPhase.EXHALE
+            if (k % 10 == 0) breaths++
+            snap = advisor.update(tMs, true, 6.5, 0.85, breaths, matchedPhase, 9.2, false, 64.0, 0.80)
+            if (snap.pacer.syncRatio > maxSyncSeen) maxSyncSeen = snap.pacer.syncRatio
+        }
+        assertTrue(maxSyncSeen >= 0.9, "Expected syncRatio >= 0.9 with matched phases, got $maxSyncSeen")
+        // Final second completes the 60s pacer -> transitions to COOLDOWN
+        tMs += 1000.0
+        snap = advisor.update(tMs, true, 6.5, 0.85, breaths, BreathPhase.EXHALE, 9.2, false, 64.0, 0.80)
+        assertTrue(!snap.pacer.active && snap.status == BreakCoachStatus.COOLDOWN, "Expected pacer completion -> COOLDOWN, got $snap")
+
+        // 3. Re-trigger suggestion and verify >= 60s Away auto-resets strain & clears suggestion
+        advisor.reset(seedBaselineRr = 14.0, seedBaselineHr = 68.0)
+        tMs = 1000.0
+        breaths = 1
+        snap = advisor.update(tMs, true, 14.0, 0.8, breaths, BreathPhase.INHALE, 4.2, false)
+        for (k in 1..100) {
+            tMs += 1000.0
+            if (k % 3 == 0) breaths++
+            snap = advisor.update(tMs, true, 19.0, 0.85, breaths, BreathPhase.EXHALE, 3.1, false, 78.0, 0.80)
+        }
+        assertTrue(snap.status == BreakCoachStatus.SUGGESTED && snap.strainScore >= 0.9, "Expected SUGGESTED before away test, got $snap")
+
+        for (k in 1..65) {
+            tMs += 1000.0
+            snap = advisor.update(tMs, false, 0.0, 0.0, breaths, BreathPhase.IDLE, 0.0, false)
+        }
+        assertTrue(snap.status == BreakCoachStatus.AWAY, "Expected AWAY while away for 65s, got $snap")
+        assertTrue(snap.reason == BreakTriggerReason.NONE, "Expected NONE reason after >=60s away reset, got $snap")
+        assertTrue(snap.strainScore == 0.0 && snap.seatedActiveSec == 0.0, "Expected zero strain & seated time after reset, got $snap")
+        assertTrue(snap.headline.contains("Reset", ignoreCase = true) || snap.detail.contains("reset", ignoreCase = true))
+
+        // Subject returns to desk -> no stale break suggestion
+        tMs += 1000.0
+        snap = advisor.update(tMs, true, 14.0, 0.82, breaths + 1, BreathPhase.INHALE, 4.2, false)
+        assertTrue(snap.status != BreakCoachStatus.SUGGESTED && snap.reason == BreakTriggerReason.NONE, "Expected no stale suggestion on return, got $snap")
+    }
 }

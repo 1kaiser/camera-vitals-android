@@ -17,15 +17,16 @@ Jetpack Compose Material 3 + CameraX application (`com.example.cameravitals`, `m
   - Zero-NDK Bulk-UVC driver (`BulkUvc.kt`, `Xtherm.kt`, `res/xml/device_filter.xml`) supporting HT-203U, InfiRay, and HIKMICRO `256x192` thermal cores with `0°/90°/180°/270°` rotation and horizontal flip for reversible front/back USB-C mounting.
   - Pure-Kotlin two-stage `ThermalFaceTracker` tracks thermal Face, Nostril, Left/Right Cheeks, and Chest overlays + cool-room `P20` reference with motion gating (`> 18 px/s`) while feeding `ThermalRespRateEngine` and live breath counts alongside RGB Chest RR (`RGB vs Thermal Δ`).
   - Asynchronous bounded-queue (`ArrayBlockingQueue(32)`) writer saving lossless little-endian `uint16` `%08d_thermal.raw` (`98,304` B), `thermal_frames.csv`, and `session_meta.json` under `files/thermal_sessions/<profileSlug>/thermal_<timestamp>/`.
-- **On-Device SQLite Multi-Person DB ([VitalsProfileDb.kt](src/main/java/com/example/cameravitals/data/VitalsProfileDb.kt))**:
-  - Stores enrolled people (`Capture Live` or `Pick Gallery Photo`), `96`-D descriptors (`FaceProfileMatcher`), avatar JPEGs, and timestamped HR + RGB/Thermal RR + breath-count sessions in `camera_vitals_profiles.db` with automatic face matching (~1 Hz) and per-person CSV export.
+- **On-Device SQLite Multi-Person DB ([VitalsProfileDb.kt](src/main/java/com/example/cameravitals/data/VitalsProfileDb.kt)) & Break Coach (`BreakCoachCard`)**:
+  - Stores enrolled people (`Capture Live` or `Pick Gallery Photo`), `96`-D descriptors (`FaceProfileMatcher`), avatar JPEGs, learned personal resting `baseline_rr_br_min` / `baseline_hr_bpm` (`DB_VERSION = 2`), and timestamped HR + RGB/Thermal RR + breath-count sessions in `camera_vitals_profiles.db`.
+  - Runs the shared strict-physiological `BreakAdvisorEngine` continuously (no fixed time cap), displaying status, physiological drift/apnea telemetry, a `Low-CPU` UI throttle toggle, `>= 60 s` away auto-reset, and an interactive `60 s` Guided Breathing Pacer ring synced to live `BreathPhase` (both in-card and in full-screen HUD).
 - **AE/AWB Lock & Torch Control**: Uses CameraX `Camera2CameraControl` interop for best-effort AE/AWB locking during Finger PPG measurements.
 
 ## Build, Unit Tests & Benchmarks
 ```bash
 ./gradlew --max-workers=3 :app:testDebugUnitTest :app:assembleDebug
 ```
-Measured host JVM throughput in [CameraRotationAndVitalsTest.kt](src/test/java/com/example/cameravitals/CameraRotationAndVitalsTest.kt) (12/12 tests passing, including `FillCenterViewportMapper`, `CameraFpsSelector`, `HeadPoseMath` landmark roll, `ThermalFrameRecorder` pose CSV columns, and `FINGER_PPG`+Thermal / Concurrent coordinator routing):
+Measured host JVM throughput in [CameraRotationAndVitalsTest.kt](src/test/java/com/example/cameravitals/CameraRotationAndVitalsTest.kt) (13/13 tests passing, including `FillCenterViewportMapper`, `CameraFpsSelector`, `HeadPoseMath` landmark roll, `ThermalFrameRecorder` pose CSV columns, `FINGER_PPG`+Thermal / Concurrent coordinator routing, and `BreakAdvisorEngine` + `PersonProfile` baseline parity):
 - Contact PPG: **`0.003 ms/frame`** (`72.00 BPM` vs `72.0 BPM` truth)
 - Facial rPPG (POS + CHROM): **`0.008 ms/frame`** (`64.00 BPM` vs `64.0 BPM` truth)
 - Eulerian `80x96` Riesz RR: **`0.686 ms/frame`** (`16.01 br/min` vs `16.0 br/min` truth, `5` breaths)
@@ -39,7 +40,7 @@ Measured **Xiaomi Redmi 13C 5G (`23124RN87I`, `arm64-v8a`)** on-device CPU bench
 - Thermal Airflow RR: **`0.022 ms/frame`** (`18.00 br/min`, `SQI 1.000`, `5` breaths)
 - Two-stage `ThermalFaceTracker`: **`12.656 ms/frame`** (`locked: true`), `256x192` raw encode **`0.482 ms`**
 
-Prebuilt APK downloads are published under [GitHub Releases (`v1.1.0-vitals`)](https://github.com/1kaiser/camera-vitals-android/releases/latest) (`camera-vitals-v1.1.0-debug.apk`). Note: on Xiaomi HyperOS, uninstall any previous debug APK before installing if package update confirmation is restricted.
+Prebuilt APK downloads are published under [GitHub Releases (`v1.2.0-vitals`)](https://github.com/1kaiser/camera-vitals-android/releases/latest) (`camera-vitals-v1.2.0-debug.apk`). Note: on Xiaomi HyperOS, uninstall any previous debug APK before installing if package update confirmation is restricted.
 
 Preview on Redmi 13C 5G: [android_redmi13c_ppg.png](../docs/images/android_redmi13c_ppg.png).
 

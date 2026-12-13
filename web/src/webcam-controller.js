@@ -65,6 +65,14 @@ export class WebcamController {
     this._frameSeq = 0;
     this._prevTorsoCyPx = null;
     this._prevTrackTsMs = null;
+    this.lastFaceSeenMs = 0;
+    this.subjectPresent = true;
+    this.lowCpuDeskMode = false;
+    this._bgIntervalId = null;
+    this._lastProcessedMs = 0;
+    this._loopStartWallMs = 0;
+    this._lastFrameWallMs = 0;
+    this._lastEmittedTsMs = 0;
     this._faceDetector = typeof globalThis.FaceDetector === 'function'
       ? new globalThis.FaceDetector({ fastMode: true, maxDetectedFaces: 1 })
       : null;
@@ -184,6 +192,13 @@ export class WebcamController {
       this.roiLocked = false;
     }
     this.drawOverlay(null);
+  }
+
+  setLowCpuDeskMode(enabled) {
+    this.lowCpuDeskMode = Boolean(enabled);
+    if (!this.lowCpuDeskMode && this.running && !(typeof document !== 'undefined' && document.hidden)) {
+      this.drawOverlay(null);
+    }
   }
 
   _applyDetectedFaceBox(detected, smooth = true) {
@@ -314,6 +329,13 @@ export class WebcamController {
     this._syncOverlaySize();
     this._prevTorsoCyPx = null;
     this._prevTrackTsMs = null;
+    const nowInit = performance.now();
+    this._loopStartWallMs = nowInit;
+    this.lastFaceSeenMs = nowInit;
+    this.subjectPresent = true;
+    this._lastProcessedMs = 0;
+    this._lastFrameWallMs = nowInit;
+    this._lastEmittedTsMs = 0;
 
     if ((this.mode === 'dual_rppg' || this.mode === 'resp_only') && !this.roiLocked) {
       this.autoFrameFromCurrentVideo();
@@ -322,12 +344,16 @@ export class WebcamController {
     const useRvfc = typeof this.video.requestVideoFrameCallback === 'function';
     const step = (nowMs, metadata) => {
       if (!this.running) return;
-      const timestampMs =
+      const nowWall = performance.now();
+      let timestampMs =
         metadata && Number.isFinite(metadata.mediaTime) && metadata.mediaTime > 0
           ? metadata.mediaTime * 1000.0
-          : performance.now();
-
-      this._processVideoFrame(timestampMs);
+          : nowWall;
+      if (this._lastEmittedTsMs > 0 && timestampMs <= this._lastEmittedTsMs) {
+        timestampMs = this._lastEmittedTsMs + Math.max(1.0, nowWall - this._lastFrameWallMs);
+      }
+      this._lastFrameWallMs = nowWall;
+      this._processVideoFrame(timestampMs, nowWall);
 
       if (useRvfc) {
         this.rvfcHandle = this.video.requestVideoFrameCallback(step);
@@ -341,10 +367,25 @@ export class WebcamController {
     } else {
       this.rafHandle = requestAnimationFrame((ts) => step(ts, null));
     }
+
+    // Background fallback ticker (~8-10 FPS) so continuous respiration & away detection persist when tab is unfocused
+    this._bgIntervalId = setInterval(() => {
+      if (!this.running) return;
+      const nowWall = performance.now();
+      if (nowWall - this._lastFrameWallMs < 180) return;
+      const dt = nowWall - this._lastFrameWallMs;
+      const nextTs = (this._lastEmittedTsMs || 0) + dt;
+      this._lastFrameWallMs = nowWall;
+      this._processVideoFrame(nextTs, nowWall);
+    }, 125);
   }
 
   stopCaptureLoop() {
     this.running = false;
+    if (this._bgIntervalId !== null) {
+      clearInterval(this._bgIntervalId);
+      this._bgIntervalId = null;
+    }
     if (this.rvfcHandle !== null && typeof this.video.cancelVideoFrameCallback === 'function') {
       try { this.video.cancelVideoFrameCallback(this.rvfcHandle); } catch (_) {}
       this.rvfcHandle = null;
@@ -402,39 +443,57 @@ export class WebcamController {
     this._detectorBusy = true;
     this._faceDetector.detect(this.video)
       .then((faces) => {
-        if (faces && faces.length > 0 && this.autoTrackEnabled && !this.roiLocked) {
-          const bb = faces[0].boundingBox;
-          this._applyDetectedFaceBox({ x: bb.x / vw, y: bb.y / vh, w: bb.width / vw, h: bb.height / vh }, true);
+        if (faces && faces.length > 0) {
+          this.lastFaceSeenMs = performance.now();
+          if (this.autoTrackEnabled && !this.roiLocked) {
+            const bb = faces[0].boundingBox;
+            this._applyDetectedFaceBox({ x: bb.x / vw, y: bb.y / vh, w: bb.width / vw, h: bb.height / vh }, true);
+          }
         }
       })
       .catch(() => {})
       .finally(() => { this._detectorBusy = false; });
   }
 
-  _processVideoFrame(timestampMs) {
+  _processVideoFrame(timestampMs, nowWall = performance.now()) {
     const vw = this.video.videoWidth;
     const vh = this.video.videoHeight;
     if (!vw || !vh || this.video.readyState < 2) return;
-    this._syncOverlaySize();
+
+    const hiddenTab = typeof document !== 'undefined' && document.hidden;
+    const lowCpu = this.lowCpuDeskMode || hiddenTab;
+    if (lowCpu && (nowWall - this._lastProcessedMs) < 95) return;
+    this._lastProcessedMs = nowWall;
+    this._lastEmittedTsMs = timestampMs;
+
+    if (!lowCpu) {
+      this._syncOverlaySize();
+    }
     this._frameSeq++;
 
     if (this.mode === 'finger_ppg') {
+      this.lastFaceSeenMs = nowWall;
+      this.subjectPresent = true;
       const sw = this.sampleCanvas.width;
       const sh = this.sampleCanvas.height;
       this.sampleCtx.drawImage(this.video, 0, 0, sw, sh);
       const data = this.sampleCtx.getImageData(0, 0, sw, sh).data;
       const rois = this._computeFiveFingerRois(data, sw, sh);
-      this.onFrameData?.({ type: 'finger_frame', timestampMs, rois });
-      this.drawOverlay(null);
+      this.onFrameData?.({ type: 'finger_frame', timestampMs, wallTimestampMs: nowWall, subjectPresent: true, rois });
+      if (!lowCpu) this.drawOverlay(null);
       return;
     }
 
     if (this.mode === 'thermal_only') {
       const sample = this.sampleThermalFromVideo(this.video, this.thermalRoi);
       if (sample) {
+        if (sample.locked) this.lastFaceSeenMs = nowWall;
+        this.subjectPresent = (nowWall - this._loopStartWallMs) < 3000 || (nowWall - this.lastFaceSeenMs) <= 3000;
         this.onFrameData?.({
           type: 'thermal_sample',
           timestampMs,
+          wallTimestampMs: nowWall,
+          subjectPresent: this.subjectPresent,
           roiMeanTempC: sample.roiMeanTempC,
           refMeanTempC: sample.refMeanTempC,
           minTempC: sample.minTempC,
@@ -443,7 +502,7 @@ export class WebcamController {
           rawThermalFrame: sample,
         });
       }
-      this.drawOverlay(null);
+      if (!lowCpu) this.drawOverlay(null);
       return;
     }
 
@@ -452,14 +511,20 @@ export class WebcamController {
     this.sampleCtx.drawImage(this.video, 0, 0, sw, sh);
     const sampleData = this.sampleCtx.getImageData(0, 0, sw, sh).data;
 
-    if (this.autoTrackEnabled && !this.roiLocked && (this._frameSeq % 2 === 0)) {
+    if (this._frameSeq % 2 === 0) {
       if (this._faceDetector) {
         this._maybeRunDetector(vw, vh);
       } else {
         const box = this._detectSkinFaceBoxFromSample(sampleData, sw, sh);
-        if (box) this._applyDetectedFaceBox(box, true);
+        if (box) {
+          this.lastFaceSeenMs = nowWall;
+          if (this.autoTrackEnabled && !this.roiLocked) {
+            this._applyDetectedFaceBox(box, true);
+          }
+        }
       }
     }
+    this.subjectPresent = (nowWall - this._loopStartWallMs) < 3000 || (nowWall - this.lastFaceSeenMs) <= 3000;
 
     // Track chest ROI velocity to compensate Eulerian optical flow and gate rapid relocation
     const torsoCyPx = (this.torsoRoi.y + 0.5 * this.torsoRoi.h) * vh;
@@ -500,6 +565,8 @@ export class WebcamController {
     this.onFrameData?.({
       type: this.mode === 'dual_rppg' ? 'dual_frame' : 'resp_frame',
       timestampMs,
+      wallTimestampMs: nowWall,
+      subjectPresent: this.subjectPresent,
       faceRgb,
       torsoLuma: luma.buffer,
       boxDyPatchPx,
@@ -526,7 +593,8 @@ export class WebcamController {
     }
 
     let activeRoi = roi;
-    if (this.autoTrackEnabled && !this.roiLocked && maxY - minY > 25) {
+    let thermalLocked = false;
+    if (maxY - minY > 25) {
       const thr = minY + 0.62 * (maxY - minY);
       let sx = 0, sy = 0, cnt = 0;
       const scanMaxY = Math.floor(h * 0.60);
@@ -538,10 +606,13 @@ export class WebcamController {
         }
       }
       if (cnt > w * h * 0.02) {
-        const cx = sx / cnt;
-        const cy = sy / cnt;
-        roi.x = roi.x + 0.22 * (Math.min(0.95 - roi.w, Math.max(0.05, cx - roi.w * 0.5)) - roi.x);
-        roi.y = roi.y + 0.22 * (Math.min(0.95 - roi.h, Math.max(0.03, cy - roi.h * 0.45)) - roi.y);
+        thermalLocked = true;
+        if (this.autoTrackEnabled && !this.roiLocked) {
+          const cx = sx / cnt;
+          const cy = sy / cnt;
+          roi.x = roi.x + 0.22 * (Math.min(0.95 - roi.w, Math.max(0.05, cx - roi.w * 0.5)) - roi.x);
+          roi.y = roi.y + 0.22 * (Math.min(0.95 - roi.h, Math.max(0.03, cy - roi.h * 0.45)) - roi.y);
+        }
       }
     }
 
@@ -570,6 +641,7 @@ export class WebcamController {
 
     return {
       luma,
+      locked: thermalLocked,
       roiMeanTempC: roiCnt > 0 ? roiSum / roiCnt : 28.0,
       refMeanTempC: refCnt > 0 ? refSum / refCnt : Number.NaN,
       minTempC: 20.0 + minY * scaleC,

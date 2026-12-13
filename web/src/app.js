@@ -10,6 +10,7 @@ import {
   ensureDefaultProfile,
   listProfiles,
   saveProfile,
+  updateProfileBaseline,
   deleteProfile,
   saveSessionRecord,
   listSessionRecords,
@@ -39,6 +40,32 @@ const els = {
   overlayThermalMeta: document.getElementById('overlayThermalMeta'),
   overlaySparkline: document.getElementById('overlaySparkline'),
   cardStyleToggleBtn: document.getElementById('cardStyleToggleBtn'),
+  lowCpuDeskBtn: document.getElementById('lowCpuDeskBtn'),
+  fsBreakPill: document.getElementById('fsBreakPill'),
+  fsBreakBanner: document.getElementById('fsBreakBanner'),
+  fsBreakTitle: document.getElementById('fsBreakTitle'),
+  fsBreakSub: document.getElementById('fsBreakSub'),
+  fsBreakPacerBtn: document.getElementById('fsBreakPacerBtn'),
+  fsBreakSnoozeBtn: document.getElementById('fsBreakSnoozeBtn'),
+  fsBreakDismissBtn: document.getElementById('fsBreakDismissBtn'),
+  breakCoachCard: document.getElementById('breakCoachCard'),
+  breakStatusBadge: document.getElementById('breakStatusBadge'),
+  breakNotifyBtn: document.getElementById('breakNotifyBtn'),
+  breakHeadline: document.getElementById('breakHeadline'),
+  breakDetail: document.getElementById('breakDetail'),
+  breakBaselinePill: document.getElementById('breakBaselinePill'),
+  breakDriftPill: document.getElementById('breakDriftPill'),
+  breakApneaPill: document.getElementById('breakApneaPill'),
+  breakPresencePill: document.getElementById('breakPresencePill'),
+  breakPacerBtn: document.getElementById('breakPacerBtn'),
+  breakSnoozeBtn: document.getElementById('breakSnoozeBtn'),
+  breakDismissBtn: document.getElementById('breakDismissBtn'),
+  breakPacerPanel: document.getElementById('breakPacerPanel'),
+  pacerRing: document.getElementById('pacerRing'),
+  pacerCountdown: document.getElementById('pacerCountdown'),
+  pacerPhaseLabel: document.getElementById('pacerPhaseLabel'),
+  pacerSyncBadge: document.getElementById('pacerSyncBadge'),
+  pacerStopBtn: document.getElementById('pacerStopBtn'),
   backendBadge: document.getElementById('backendBadge'),
   swBadge: document.getElementById('swBadge'),
   installBtn: document.getElementById('installBtn'),
@@ -119,6 +146,13 @@ let profileSelectionLocked = false;
 let lastMatchScore = null;
 let workerReqSeq = 0;
 
+let lastBreakCoach = null;
+let lowCpuDeskMode = false;
+let desktopAlertsEnabled = false;
+let lastNotifiedSeq = 0;
+let lastBaselineSaveWallMs = 0;
+const pendingBreakResolvers = new Map();
+
 let thermalStream = null;
 let thermalTimer = null;
 let thermalRecording = false;
@@ -178,17 +212,26 @@ window.__VITALS_DEBUG__ = {
     currentMode,
     isMeasuring,
     fullScreenCapture: isFullScreenCapture,
+    lowCpuDeskMode,
+    desktopAlertsEnabled,
     lastSnapshot,
+    breakCoach: lastBreakCoach,
     traceCount: traceRows.length,
     thermalConnected: Boolean(thermalStream),
     recordedThermalCount: recordedThermalFrames.length,
     autoTrackEnabled: cam.autoTrackEnabled,
-    activeProfile: { id: activeProfile.id, name: activeProfile.name, slug: activeProfile.slug },
+    activeProfile: { id: activeProfile.id, name: activeProfile.name, slug: activeProfile.slug, baselineRrBrMin: activeProfile.baselineRrBrMin ?? null },
     profileCount: profiles.length,
     lastMatchScore,
     capabilities: cam.capabilities,
   }),
   setFullScreenCapture: (enable) => setFullScreenCapture(Boolean(enable)),
+  setLowCpuDeskMode: (enable) => applyLowCpuDeskMode(Boolean(enable)),
+  injectBreakAdvisorTick: (payload) => sendBreakCommand('break_tick', payload),
+  resetBreakAdvisorDebug: (seedBaselineRr = 0, seedBaselineHr = 0) => sendBreakCommand('break_reset', { seedBaselineRr, seedBaselineHr }),
+  startBreakPacer: (durationSec = 60) => sendBreakCommand('break_pacer_start', { durationSec }),
+  snoozeBreak: (durationSec = 600) => sendBreakCommand('break_snooze', { durationSec }),
+  dismissBreak: (cooldownSec = 300) => sendBreakCommand('break_dismiss', { cooldownSec }),
   enrollTestProfile: (name, rgb32Latin1) => new Promise((resolve) => {
     const reqId = ++workerReqSeq;
     const prevHandler = window.__VITALS_DEBUG__._pendingEnrollResolve;
@@ -310,6 +353,221 @@ els.cardStyleToggleBtn?.addEventListener('click', () => {
   applyHeroStyle(cur === 'overlay' ? 'framed' : 'overlay');
 });
 
+let lastSeededProfileId = null;
+
+function applyLowCpuDeskMode(enable) {
+  lowCpuDeskMode = Boolean(enable);
+  cam.setLowCpuDeskMode(lowCpuDeskMode);
+  if (els.lowCpuDeskBtn) {
+    els.lowCpuDeskBtn.textContent = lowCpuDeskMode ? 'Desk Low-CPU: On' : 'Desk Low-CPU: Off';
+    els.lowCpuDeskBtn.classList.toggle('active-low-cpu', lowCpuDeskMode);
+  }
+  try {
+    localStorage.setItem('camera_vitals_low_cpu', lowCpuDeskMode ? '1' : '0');
+  } catch (_) {}
+  if (!lowCpuDeskMode && !document.hidden && lastSnapshot) {
+    cam.drawOverlay(lastSnapshot);
+    drawWaveforms(lastSnapshot.heartRate?.waveform || [], lastSnapshot.respRate?.waveform || [], lastSnapshot.thermalRespRate?.waveform || []);
+    drawOverlaySparkline(lastSnapshot.heartRate?.waveform || [], lastSnapshot.respRate?.waveform || [], lastSnapshot.thermalRespRate?.waveform || []);
+    drawSpectra(lastSnapshot.heartRate, lastSnapshot.respRate, lastSnapshot.thermalRespRate);
+  }
+}
+
+function sendBreakCommand(type, payload = {}) {
+  const reqId = ++workerReqSeq;
+  return new Promise((resolve) => {
+    if (!workerReady) {
+      resolve(lastBreakCoach);
+      return;
+    }
+    pendingBreakResolvers.set(reqId, resolve);
+    worker.postMessage({ type, requestId: reqId, ...payload });
+    setTimeout(() => {
+      if (pendingBreakResolvers.has(reqId)) {
+        pendingBreakResolvers.delete(reqId);
+        resolve(lastBreakCoach);
+      }
+    }, 1500);
+  });
+}
+
+function seedBreakAdvisorForActiveProfile(force = false) {
+  if (!workerReady || !activeProfile) return;
+  if (!force && lastSeededProfileId === activeProfile.id) return;
+  lastSeededProfileId = activeProfile.id;
+  lastNotifiedSeq = 0;
+  sendBreakCommand('break_reset', {
+    seedBaselineRr: activeProfile.baselineRrBrMin || 0.0,
+    seedBaselineHr: activeProfile.baselineHrBpm || 0.0,
+  });
+}
+
+function syncDesktopNotifyUi() {
+  if (!els.breakNotifyBtn) return;
+  const granted = typeof globalThis.Notification === 'function' && globalThis.Notification.permission === 'granted';
+  const active = desktopAlertsEnabled && granted;
+  els.breakNotifyBtn.textContent = active ? 'OS Alerts: On' : 'OS Alerts: Off';
+  els.breakNotifyBtn.classList.toggle('active-notify', active);
+}
+
+function maybeFireDesktopNotification(bc) {
+  if (!desktopAlertsEnabled || typeof globalThis.Notification !== 'function') return;
+  if (globalThis.Notification.permission !== 'granted') return;
+  if (!bc || bc.status !== 'SUGGESTED' || !bc.notificationSeq || bc.notificationSeq <= lastNotifiedSeq) return;
+  lastNotifiedSeq = bc.notificationSeq;
+  try {
+    const note = new globalThis.Notification(bc.headline || 'Respiration Break Suggested', {
+      body: bc.detail || 'Take a brief breathing recovery break.',
+      icon: './icons/icon-192.png',
+      tag: 'camera-vitals-break-coach',
+      renotify: true,
+    });
+    note.onclick = () => {
+      try { window.focus(); } catch (_) {}
+      note.close();
+    };
+  } catch (_) {}
+}
+
+function renderBreakCoach(bc) {
+  if (!bc) return;
+  lastBreakCoach = bc;
+  const st = bc.status || 'CALIBRATING';
+  if (els.breakCoachCard) {
+    els.breakCoachCard.classList.toggle('break-suggested', st === 'SUGGESTED');
+    els.breakCoachCard.classList.toggle('break-pacing', st === 'PACING');
+  }
+  if (els.breakStatusBadge) {
+    els.breakStatusBadge.textContent = st;
+    els.breakStatusBadge.className = st === 'SUGGESTED'
+      ? 'badge badge-fair'
+      : st === 'PACING'
+      ? 'badge badge-info'
+      : st === 'MONITORING' || st === 'COOLDOWN'
+      ? 'badge badge-good'
+      : 'badge badge-muted';
+  }
+  if (els.breakHeadline) els.breakHeadline.textContent = bc.headline || 'Monitoring Breathing';
+  if (els.breakDetail) els.breakDetail.textContent = bc.detail || '';
+  if (els.breakBaselinePill) {
+    els.breakBaselinePill.textContent = bc.baselineReady
+      ? `Base: ${bc.baselineRrBrMin.toFixed(1)} br/m`
+      : `Calibrating: ${Math.round(bc.baselineSampleSec || 0)}/90s`;
+  }
+  if (els.breakDriftPill) {
+    const sign = bc.rrDriftPct >= 0 ? '+' : '';
+    const rollStr = bc.rollingRrBrMin > 0 ? bc.rollingRrBrMin.toFixed(1) : '--';
+    els.breakDriftPill.textContent = `Drift: ${sign}${bc.rrDriftPct.toFixed(0)}% (${rollStr})`;
+  }
+  if (els.breakApneaPill) {
+    els.breakApneaPill.textContent = `Pause: ${(bc.lastBreathPauseSec || 0).toFixed(1)}s • CV ${(bc.breathIntervalCv || 0).toFixed(2)}`;
+  }
+  if (els.breakPresencePill) {
+    els.breakPresencePill.textContent = bc.subjectPresent
+      ? `Desk: Present (0s away)`
+      : `Desk: Away (${Math.round(bc.awaySec || 0)}s / 60s reset)`;
+  }
+
+  const pacer = bc.pacer || {};
+  const isPacing = Boolean(pacer.active);
+  if (els.breakPacerBtn) {
+    els.breakPacerBtn.textContent = isPacing ? 'Pacing Active' : 'Start 60s Pacer';
+    els.breakPacerBtn.disabled = isPacing;
+  }
+  if (els.breakSnoozeBtn) els.breakSnoozeBtn.disabled = isPacing;
+  if (els.breakDismissBtn) els.breakDismissBtn.disabled = isPacing;
+
+  if (els.breakPacerPanel) {
+    els.breakPacerPanel.classList.toggle('hidden', !isPacing);
+  }
+  if (isPacing) {
+    const remSec = Math.max(0, Math.ceil((pacer.totalSec || 60) - (pacer.elapsedSec || 0)));
+    const prog = Math.max(0, Math.min(1, pacer.phaseProgress || 0));
+    const scale = pacer.targetPhase === 'EXHALE' ? (1.04 - 0.36 * prog) : (0.68 + 0.36 * prog);
+    if (els.pacerRing) {
+      els.pacerRing.style.transform = `scale(${scale.toFixed(3)})`;
+      els.pacerRing.classList.toggle('matched', Boolean(pacer.phaseMatched));
+    }
+    if (els.pacerCountdown) els.pacerCountdown.textContent = `${remSec}s`;
+    if (els.pacerPhaseLabel) els.pacerPhaseLabel.textContent = pacer.promptText || '';
+    if (els.pacerSyncBadge) {
+      const livePhase = lastSnapshot?.thermalRespRate?.breathPhase || lastSnapshot?.respRate?.breathPhase || 'IDLE';
+      els.pacerSyncBadge.textContent = `Sync ${Math.round((pacer.syncRatio || 0) * 100)}% • Live: ${livePhase}`;
+      els.pacerSyncBadge.className = pacer.phaseMatched ? 'badge badge-good' : 'badge badge-info';
+    }
+  }
+
+  if (els.fsBreakPill) {
+    els.fsBreakPill.textContent = st === 'SUGGESTED'
+      ? `Break: ${bc.reason}`
+      : st === 'PACING'
+      ? `Pacer: ${Math.max(0, Math.ceil((pacer.totalSec || 60) - (pacer.elapsedSec || 0)))}s`
+      : st === 'AWAY'
+      ? `Away: ${Math.round(bc.awaySec || 0)}s`
+      : `Coach: ${st.charAt(0)}${st.slice(1).toLowerCase()}`;
+  }
+
+  if (els.fsBreakBanner) {
+    const showBanner = st === 'SUGGESTED' || st === 'PACING';
+    els.fsBreakBanner.classList.toggle('hidden', !showBanner);
+    if (showBanner) {
+      if (els.fsBreakTitle) els.fsBreakTitle.textContent = bc.headline || 'Break Coach';
+      if (els.fsBreakSub) els.fsBreakSub.textContent = bc.detail || '';
+      if (els.fsBreakPacerBtn) els.fsBreakPacerBtn.textContent = isPacing ? 'End Pacer' : '60s Pacer';
+    }
+  }
+
+  maybeFireDesktopNotification(bc);
+
+  const nowWall = Date.now();
+  if (bc.baselineReady && activeProfile?.id && nowWall - lastBaselineSaveWallMs >= 60000) {
+    lastBaselineSaveWallMs = nowWall;
+    activeProfile.baselineRrBrMin = bc.baselineRrBrMin;
+    if (bc.baselineHrBpm > 40) activeProfile.baselineHrBpm = bc.baselineHrBpm;
+    updateProfileBaseline(activeProfile.id, bc.baselineRrBrMin, bc.baselineHrBpm);
+  }
+}
+
+els.lowCpuDeskBtn?.addEventListener('click', () => applyLowCpuDeskMode(!lowCpuDeskMode));
+els.breakNotifyBtn?.addEventListener('click', async () => {
+  if (typeof globalThis.Notification !== 'function') {
+    els.statusLine.textContent = 'Desktop notifications are not supported by this browser context.';
+    return;
+  }
+  if (!desktopAlertsEnabled && globalThis.Notification.permission !== 'granted') {
+    const perm = await globalThis.Notification.requestPermission();
+    desktopAlertsEnabled = perm === 'granted';
+  } else {
+    desktopAlertsEnabled = !desktopAlertsEnabled && globalThis.Notification.permission === 'granted';
+  }
+  try { localStorage.setItem('camera_vitals_os_alerts', desktopAlertsEnabled ? '1' : '0'); } catch (_) {}
+  syncDesktopNotifyUi();
+});
+els.breakPacerBtn?.addEventListener('click', () => sendBreakCommand('break_pacer_start', { durationSec: 60 }));
+els.breakSnoozeBtn?.addEventListener('click', () => sendBreakCommand('break_snooze', { durationSec: 600 }));
+els.breakDismissBtn?.addEventListener('click', () => sendBreakCommand('break_dismiss', { cooldownSec: 300 }));
+els.pacerStopBtn?.addEventListener('click', () => sendBreakCommand('break_pacer_stop'));
+els.fsBreakPacerBtn?.addEventListener('click', () => {
+  if (lastBreakCoach?.pacer?.active) sendBreakCommand('break_pacer_stop');
+  else sendBreakCommand('break_pacer_start', { durationSec: 60 });
+});
+els.fsBreakSnoozeBtn?.addEventListener('click', () => sendBreakCommand('break_snooze', { durationSec: 600 }));
+els.fsBreakDismissBtn?.addEventListener('click', () => sendBreakCommand('break_dismiss', { cooldownSec: 300 }));
+els.fsBreakPill?.addEventListener('click', () => {
+  if (lastBreakCoach?.pacer?.active) sendBreakCommand('break_pacer_stop');
+  else if (lastBreakCoach?.status === 'SUGGESTED') sendBreakCommand('break_pacer_start', { durationSec: 60 });
+  else els.breakCoachCard?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && !lowCpuDeskMode && lastSnapshot) {
+    cam.drawOverlay(lastSnapshot);
+    drawWaveforms(lastSnapshot.heartRate?.waveform || [], lastSnapshot.respRate?.waveform || [], lastSnapshot.thermalRespRate?.waveform || []);
+    drawOverlaySparkline(lastSnapshot.heartRate?.waveform || [], lastSnapshot.respRate?.waveform || [], lastSnapshot.thermalRespRate?.waveform || []);
+    drawSpectra(lastSnapshot.heartRate, lastSnapshot.respRate, lastSnapshot.thermalRespRate);
+  }
+});
+
 worker.onmessage = async (ev) => {
   const msg = ev.data;
   if (msg.type === 'ready') {
@@ -317,8 +575,19 @@ worker.onmessage = async (ev) => {
     workerBackend = msg.backend;
     els.backendBadge.textContent = `Worker: ${msg.backend}`;
     els.backendBadge.className = 'badge badge-good';
+    if (msg.breakCoach) renderBreakCoach(msg.breakCoach);
+    seedBreakAdvisorForActiveProfile();
     if (!isMeasuring && !userManuallyStopped) {
       startMeasurement();
+    }
+    return;
+  }
+  if (msg.type === 'break_state') {
+    if (msg.breakCoach) renderBreakCoach(msg.breakCoach);
+    const res = pendingBreakResolvers.get(msg.requestId);
+    if (res) {
+      pendingBreakResolvers.delete(msg.requestId);
+      res(msg.breakCoach);
     }
     return;
   }
@@ -333,6 +602,7 @@ worker.onmessage = async (ev) => {
       lastMatchScore = 1.0;
       profileSelectionLocked = true;
       updateProfileUi();
+      seedBreakAdvisorForActiveProfile(true);
       els.statusLine.textContent = `Enrolled profile "${created.name}" (${created.slug}) into local IndexedDB.`;
       const pending = window.__VITALS_DEBUG__._pendingEnrollResolve;
       if (pending && pending.reqId === msg.requestId) {
@@ -342,10 +612,12 @@ worker.onmessage = async (ev) => {
     } else if (msg.purpose === 'match' && msg.match && !profileSelectionLocked) {
       const matched = profiles.find((p) => p.id === msg.match.profileId);
       if (matched) {
+        const switched = matched.id !== activeProfile.id;
         activeProfile = matched;
         lastMatchScore = msg.match.score;
         els.profileSelect.value = matched.id;
         updateProfileUi();
+        if (switched) seedBreakAdvisorForActiveProfile(true);
         await renderHistory();
       }
     }
@@ -356,6 +628,7 @@ worker.onmessage = async (ev) => {
     lastSnapshot = msg.snapshot;
     els.computeMeta.textContent = `Worker (${msg.backend}): ${msg.computeMs.toFixed(1)} ms/frame`;
     updateDashboard(msg.snapshot);
+    if (msg.breakCoach) renderBreakCoach(msg.breakCoach);
     return;
   }
   if (msg.type === 'error') {
@@ -416,6 +689,7 @@ async function reloadProfiles(selectId = null) {
   activeProfile = target;
   els.profileSelect.value = target.id;
   updateProfileUi();
+  seedBreakAdvisorForActiveProfile();
   await renderHistory();
 }
 
@@ -441,6 +715,7 @@ els.profileSelect.addEventListener('change', async () => {
   profileSelectionLocked = chosen.id !== 'guest';
   lastMatchScore = null;
   updateProfileUi();
+  seedBreakAdvisorForActiveProfile(true);
   await renderHistory();
 });
 
@@ -688,7 +963,9 @@ function startSecondaryThermalLoop() {
   if (thermalTimer) clearInterval(thermalTimer);
   thermalTimer = setInterval(() => {
     if (!thermalStream) return;
-    drawSecondaryThermalOverlay();
+    if (!lowCpuDeskMode && !document.hidden) {
+      drawSecondaryThermalOverlay();
+    }
     const role = els.secondaryRoleSelect?.value || 'thermal';
     const ts = performance.now();
     if (role === 'finger_ppg') {
@@ -698,7 +975,7 @@ function startSecondaryThermalLoop() {
       const rois15 = cam._computeFiveFingerRois(data, 64, 48);
       els.thermalPill.textContent = '2nd Cam: Finger PPG (HR)';
       if (isMeasuring && workerReady) {
-        worker.postMessage({ type: 'finger_ppg', timestampMs: ts, rois15 });
+        worker.postMessage({ type: 'finger_ppg', timestampMs: ts, wallTimestampMs: ts, subjectPresent: true, rois15 });
       }
       return;
     }
@@ -707,9 +984,12 @@ function startSecondaryThermalLoop() {
     els.thermalPill.textContent = `Thermal ROI: ${sample.roiMeanTempC.toFixed(1)}°C`;
     maybeStoreThermalFrame(ts, sample);
     if (isMeasuring && workerReady) {
+      const present = cam.running ? (cam.subjectPresent || Boolean(sample.locked)) : Boolean(sample.locked);
       worker.postMessage({
         type: 'thermal_sample',
         timestampMs: ts,
+        wallTimestampMs: ts,
+        subjectPresent: present,
         roiMeanTempC: sample.roiMeanTempC,
         refMeanTempC: sample.refMeanTempC,
         minTempC: sample.minTempC,
@@ -993,10 +1273,12 @@ function updateDashboard(snap) {
     thermalBreaths: trr?.breathCount ?? null,
   });
 
-  cam.drawOverlay(snap);
-  drawWaveforms(hr?.waveform || [], rr?.waveform || [], trr?.waveform || []);
-  drawOverlaySparkline(hr?.waveform || [], rr?.waveform || [], trr?.waveform || []);
-  drawSpectra(hr, rr, trr);
+  if (!lowCpuDeskMode && !document.hidden) {
+    cam.drawOverlay(snap);
+    drawWaveforms(hr?.waveform || [], rr?.waveform || [], trr?.waveform || []);
+    drawOverlaySparkline(hr?.waveform || [], rr?.waveform || [], trr?.waveform || []);
+    drawSpectra(hr, rr, trr);
+  }
 
   if (snap.progress >= 1.0) {
     if (!els.continuousToggle.checked) {
@@ -1166,6 +1448,13 @@ async function renderHistory() {
 applyHeroStyle((() => {
   try { return localStorage.getItem('camera_vitals_hero_style') || 'overlay'; } catch (_) { return 'overlay'; }
 })());
+try {
+  if (localStorage.getItem('camera_vitals_low_cpu') === '1') applyLowCpuDeskMode(true);
+  desktopAlertsEnabled = localStorage.getItem('camera_vitals_os_alerts') === '1' &&
+    typeof globalThis.Notification === 'function' &&
+    globalThis.Notification.permission === 'granted';
+} catch (_) {}
+syncDesktopNotifyUi();
 syncHeroChrome();
 updateModePlaceholders();
 reloadProfiles();

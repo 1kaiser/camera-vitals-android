@@ -5,6 +5,10 @@ import com.example.cameravitals.camera.CameraFpsSelector
 import com.example.cameravitals.camera.FillCenterViewportMapper
 import com.example.cameravitals.camera.NormalizedRect
 import com.example.cameravitals.camera.UprightFrameMapper
+import com.example.cameravitals.core.BreakAdvisorEngine
+import com.example.cameravitals.core.BreakCoachStatus
+import com.example.cameravitals.core.BreakTriggerReason
+import com.example.cameravitals.core.BreathPhase
 import com.example.cameravitals.core.EulerianRespRateEngine
 import com.example.cameravitals.core.HeadPoseMath
 import com.example.cameravitals.core.MeasurementMode
@@ -14,6 +18,7 @@ import com.example.cameravitals.core.ThermalRespRateEngine
 import com.example.cameravitals.core.VitalsConstants
 import com.example.cameravitals.core.VitalsSessionCoordinator
 import com.example.cameravitals.data.LoggedVitalsSession
+import com.example.cameravitals.data.PersonProfile
 import com.example.cameravitals.data.ProfileSlugHelper
 import com.example.cameravitals.thermal.ThermalFrameData
 import com.example.cameravitals.thermal.ThermalFrameRecorder
@@ -458,5 +463,45 @@ class CameraRotationAndVitalsTest {
         val snap2 = dualCam.snapshot(forceRecompute = true)
         assertTrue(abs((snap2.heartRate?.bpm ?: 0.0) - 68.0) <= 1.0)
         assertTrue(abs((snap2.respRate?.breathsPerMin ?: 0.0) - 15.0) <= 0.8)
+    }
+
+    @Test
+    fun breakAdvisorAndProfileBaselineMetadataParity() {
+        val prof = PersonProfile(
+            id = "p_1",
+            name = "Desk User",
+            slug = "desk_user",
+            descriptorCsv = "",
+            avatarPath = null,
+            createdAtMs = 1000L,
+            updatedAtMs = 1000L,
+            baselineRrBrMin = 13.5,
+            baselineHrBpm = 66.0
+        )
+        val advisor = BreakAdvisorEngine()
+        advisor.reset(prof.baselineRrBrMin ?: 0.0, prof.baselineHrBpm ?: 0.0)
+        var tMs = 1000.0
+        var breaths = 1
+        var snap = advisor.update(tMs, true, 13.5, 0.85, breaths, BreathPhase.INHALE, 4.4, false, 66.0, 0.8)
+        assertTrue(snap.baselineReady)
+        assertEquals(BreakCoachStatus.MONITORING, snap.status)
+
+        // Sustained elevated drift triggers suggestion cleanly
+        for (k in 1..95) {
+            tMs += 1000.0
+            if (k % 3 == 0) breaths++
+            snap = advisor.update(tMs, true, 18.2, 0.85, breaths, BreathPhase.EXHALE, 3.2, false, 78.0, 0.8)
+        }
+        assertEquals(BreakCoachStatus.SUGGESTED, snap.status)
+        assertEquals(BreakTriggerReason.ELEVATED_RR_DRIFT, snap.reason)
+
+        // >= 60s Away resets strain cleanly
+        for (k in 1..65) {
+            tMs += 1000.0
+            snap = advisor.update(tMs, false, 0.0, 0.0, breaths, BreathPhase.IDLE, 0.0, false)
+        }
+        assertEquals(BreakCoachStatus.AWAY, snap.status)
+        assertEquals(BreakTriggerReason.NONE, snap.reason)
+        assertEquals(0.0, snap.strainScore, 1e-6)
     }
 }

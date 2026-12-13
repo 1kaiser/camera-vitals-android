@@ -1074,3 +1074,193 @@ body.fullscreen-capture .btn-hero-cta.stop {
     font-size: 1.85rem;
   }
 }
+
+/* --- Strict-Physiological Respiration Break Coach & Guided Pacer --- */
+.btn-pill-ghost.active-low-cpu {
+  background: #ecfdf5;
+  color: #047857;
+  border-color: #6ee7b7;
+}
+
+.break-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.break-card.break-suggested {
+  border-color: #f59e0b;
+  background: linear-gradient(180deg, #fffbeb 0%, #ffffff 100%);
+}
+
+.break-card.break-pacing {
+  border-color: #0ea5e9;
+  background: linear-gradient(180deg, #f0f9ff 0%, #ffffff 100%);
+}
+
+.break-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.break-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.break-headline {
+  font-size: 0.98rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.break-detail {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.break-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.break-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.btn-break-primary {
+  background: var(--espresso);
+  color: #ffffff;
+  border-color: var(--espresso);
+}
+
+.btn-break-primary:hover {
+  opacity: 0.92;
+}
+
+.btn-small.active-notify {
+  background: #ecfdf5;
+  color: #047857;
+  border-color: #a7f3d0;
+}
+
+.pacer-panel {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 12px;
+  border-radius: 18px;
+  background: #e0f2fe;
+  border: 1px solid #bae6fd;
+}
+
+.pacer-visual {
+  position: relative;
+  width: 58px;
+  height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.pacer-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(14, 165, 233, 0.36) 0%, rgba(14, 165, 233, 0.14) 70%);
+  border: 2.5px solid #0284c7;
+  transform: scale(0.75);
+  transition: transform 0.2s linear, border-color 0.2s ease, background 0.2s ease;
+}
+
+.pacer-ring.matched {
+  border-color: #059669;
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.42) 0%, rgba(16, 185, 129, 0.14) 70%);
+}
+
+.pacer-countdown {
+  position: relative;
+  z-index: 1;
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #0c4a6e;
+  font-variant-numeric: tabular-nums;
+}
+
+.pacer-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.pacer-phase-label {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #0c4a6e;
+}
+
+.pacer-sub-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.fs-break-banner {
+  display: none;
+}
+
+body.fullscreen-capture .fs-break-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 9px 12px;
+  border-radius: 16px;
+  background: rgba(24, 20, 17, 0.72);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: #ffffff;
+}
+
+.fs-break-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fs-break-text strong {
+  font-size: 0.80rem;
+  color: #fcd34d;
+}
+
+.fs-break-text span {
+  font-size: 0.72rem;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.fs-break-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}

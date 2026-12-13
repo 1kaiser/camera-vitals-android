@@ -128,6 +128,8 @@ import com.example.cameravitals.camera.CameraFpsSelector
 import com.example.cameravitals.camera.CameraVitalsAnalyzer
 import com.example.cameravitals.camera.FillCenterViewportMapper
 import com.example.cameravitals.camera.MediaPipeFacePoseDetector
+import com.example.cameravitals.core.BreakAdvisorSnapshot
+import com.example.cameravitals.core.BreakCoachStatus
 import com.example.cameravitals.core.BreathPhase
 import com.example.cameravitals.core.HeadPoseMath
 import com.example.cameravitals.core.MeasurementMode
@@ -789,6 +791,99 @@ private fun FullScreenCaptureView(
                     .padding(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val bc = state.breakCoach
+                if (bc.status == BreakCoachStatus.SUGGESTED) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xB8181411))
+                            .border(1.dp, Color(0x99FBBF24), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = bc.headline,
+                            color = Color(0xFFFCD34D),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = bc.detail,
+                            color = Color.White.copy(alpha = 0.88f),
+                            fontSize = 11.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            OverlayTagPill(
+                                text = "60s Pacer",
+                                highlighted = true,
+                                onClick = { viewModel.startBreakPacer() }
+                            )
+                            OverlayTagPill(
+                                text = "Snooze 10m",
+                                highlighted = false,
+                                onClick = { viewModel.snoozeBreakSuggestion() }
+                            )
+                            OverlayTagPill(
+                                text = "Dismiss",
+                                highlighted = false,
+                                onClick = { viewModel.dismissBreakSuggestion() }
+                            )
+                        }
+                    }
+                } else if (bc.pacer.active) {
+                    val pacer = bc.pacer
+                    val remSec = kotlin.math.max(0, kotlin.math.ceil(pacer.totalSec - pacer.elapsedSec).toInt())
+                    val livePhase = (state.snapshot?.thermalRespRate?.breathPhase ?: state.snapshot?.respRate?.breathPhase ?: BreathPhase.IDLE)
+                    val prog = pacer.phaseProgress.toFloat().coerceIn(0f, 1f)
+                    val radiusScale = if (pacer.targetPhase == BreathPhase.EXHALE) 1.0f - 0.35f * prog else 0.65f + 0.35f * prog
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xBD0C4A6E))
+                            .border(1.dp, if (pacer.phaseMatched) Color(0xFF34D399) else Color(0x8838BDF8), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val r = (size.minDimension * 0.48f) * radiusScale
+                                val ringCol = if (pacer.phaseMatched) Color(0xFF34D399) else Color(0xFF38BDF8)
+                                drawCircle(color = ringCol.copy(alpha = 0.25f), radius = r)
+                                drawCircle(color = ringCol, radius = r, style = Stroke(width = 3f))
+                            }
+                            Text("${remSec}s", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = pacer.promptText,
+                                color = Color.White,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Sync ${(pacer.syncRatio * 100.0).toInt()}% • Live: ${formatBreathPhase(livePhase)}",
+                                color = if (pacer.phaseMatched) Color(0xFF6EE7B7) else Color(0xFFBAE6FD),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        OverlayTagPill(
+                            text = "End Pacer",
+                            highlighted = true,
+                            onClick = { viewModel.stopBreakPacer() }
+                        )
+                    }
+                }
+
                 // Frosted Overlaid Live KPI Cards
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -972,6 +1067,12 @@ private fun FullScreenCaptureView(
                         text = "DB (${state.profileSessions.size})",
                         highlighted = false,
                         onClick = onOpenDb
+                    )
+
+                    OverlayTagPill(
+                        text = if (state.lowCpuDeskMode) "Low-CPU: On" else "Low-CPU: Off",
+                        highlighted = state.lowCpuDeskMode,
+                        onClick = viewModel::toggleLowCpuDeskMode
                     )
 
                     OverlayTagPill(
@@ -2312,6 +2413,8 @@ private fun MetricsPane(
             }
         }
 
+        BreakCoachCard(state = state, viewModel = viewModel)
+
         Card(
             colors = CardDefaults.cardColors(containerColor = CardBg),
             border = BorderStroke(1.dp, CardBorder),
@@ -2444,6 +2547,177 @@ private fun MetricsPane(
                                     .padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BreakCoachCard(
+    state: VitalsUiState,
+    viewModel: VitalsViewModel
+) {
+    val bc = state.breakCoach
+    val pacer = bc.pacer
+    val badgeBg = when (bc.status) {
+        BreakCoachStatus.SUGGESTED -> Color(0xFFFEF3C7)
+        BreakCoachStatus.PACING -> Color(0xFFE0F2FE)
+        BreakCoachStatus.MONITORING, BreakCoachStatus.COOLDOWN -> Color(0xFFECFDF5)
+        else -> SoftPillBg
+    }
+    val badgeFg = when (bc.status) {
+        BreakCoachStatus.SUGGESTED -> Color(0xFFB45309)
+        BreakCoachStatus.PACING -> Color(0xFF0369A1)
+        BreakCoachStatus.MONITORING, BreakCoachStatus.COOLDOWN -> Color(0xFF047857)
+        else -> MutedText
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = CardBg),
+        border = BorderStroke(
+            width = 1.dp,
+            color = when (bc.status) {
+                BreakCoachStatus.SUGGESTED -> Color(0xFFF59E0B)
+                BreakCoachStatus.PACING -> Color(0xFF0EA5E9)
+                else -> CardBorder
+            }
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        shape = RoundedCornerShape(28.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        "Respiration Break Coach",
+                        color = InkPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = bc.status.name,
+                        color = badgeFg,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .background(badgeBg, CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Low-CPU", color = MutedText, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                    Switch(
+                        checked = state.lowCpuDeskMode,
+                        onCheckedChange = { viewModel.toggleLowCpuDeskMode() }
+                    )
+                }
+            }
+
+            Text(bc.headline, color = InkPrimary, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+            Text(bc.detail, color = MutedText, fontSize = 11.sp)
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val baseTxt = if (bc.baselineReady) {
+                    "Base ${"%.1f".format(bc.baselineRrBrMin)} br/m"
+                } else {
+                    "Cal ${bc.baselineSampleSec.toInt()}/90s"
+                }
+                val driftSign = if (bc.rrDriftPct >= 0.0) "+" else ""
+                val rollTxt = if (bc.rollingRrBrMin > 0.0) "${"%.1f".format(bc.rollingRrBrMin)}" else "--"
+                val driftTxt = "Drift $driftSign${"%.0f".format(bc.rrDriftPct)}% ($rollTxt)"
+                val pauseTxt = "Pause ${"%.1f".format(bc.lastBreathPauseSec)}s • CV ${"%.2f".format(bc.breathIntervalCv)}"
+                val deskTxt = if (bc.subjectPresent) "Desk: Present" else "Away ${bc.awaySec.toInt()}/60s"
+                listOf(baseTxt, driftTxt, pauseTxt, deskTxt).forEach { chipTxt ->
+                    Text(
+                        text = chipTxt,
+                        color = Color(0xFF374151),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .background(SoftPillBg, CircleShape)
+                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(
+                    onClick = { if (pacer.active) viewModel.stopBreakPacer() else viewModel.startBreakPacer() },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = EspressoPill, contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Text(if (pacer.active) "End Pacer" else "Start 60s Pacer", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = { viewModel.snoozeBreakSuggestion() },
+                    enabled = !pacer.active,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, CardBorder),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Text("Snooze 10m", color = InkPrimary, fontSize = 11.sp)
+                }
+                OutlinedButton(
+                    onClick = { viewModel.dismissBreakSuggestion() },
+                    enabled = !pacer.active,
+                    shape = CircleShape,
+                    border = BorderStroke(1.dp, CardBorder),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    modifier = Modifier.height(32.dp)
+                ) {
+                    Text("Dismiss", color = InkPrimary, fontSize = 11.sp)
+                }
+            }
+
+            if (pacer.active) {
+                val remSec = kotlin.math.max(0, kotlin.math.ceil(pacer.totalSec - pacer.elapsedSec).toInt())
+                val livePhase = (state.snapshot?.thermalRespRate?.breathPhase ?: state.snapshot?.respRate?.breathPhase ?: BreathPhase.IDLE)
+                val prog = pacer.phaseProgress.toFloat().coerceIn(0f, 1f)
+                val radiusScale = if (pacer.targetPhase == BreathPhase.EXHALE) 1.0f - 0.35f * prog else 0.65f + 0.35f * prog
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFFE0F2FE))
+                        .border(1.dp, Color(0xFFBAE6FD), RoundedCornerShape(18.dp))
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = Modifier.size(52.dp), contentAlignment = Alignment.Center) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val r = (size.minDimension * 0.48f) * radiusScale
+                            val ringCol = if (pacer.phaseMatched) Color(0xFF059669) else Color(0xFF0284C7)
+                            drawCircle(color = ringCol.copy(alpha = 0.22f), radius = r)
+                            drawCircle(color = ringCol, radius = r, style = Stroke(width = 4f))
+                        }
+                        Text("${remSec}s", color = Color(0xFF0C4A6E), fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(pacer.promptText, color = Color(0xFF0C4A6E), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Sync ${(pacer.syncRatio * 100.0).toInt()}% • Live: ${formatBreathPhase(livePhase)}",
+                            color = if (pacer.phaseMatched) Color(0xFF047857) else Color(0xFF0369A1),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }

@@ -6,6 +6,7 @@ import kotlin.js.ExperimentalJsExport
 import kotlin.js.JsExport
 
 private var activeWebSession = VitalsSessionCoordinator()
+private val activeBreakAdvisor = BreakAdvisorEngine()
 
 @JsExport
 fun initVitalsSession(
@@ -148,4 +149,74 @@ fun evalHeadPoseFromMatrixJson(matrixCsv: String, mirrorHorizontal: Boolean): St
 @JsExport
 fun getVitalsSnapshotJson(forceRecompute: Boolean): String {
     return activeWebSession.snapshotJson(forceRecompute)
+}
+
+@JsExport
+fun resetBreakAdvisor(seedBaselineRr: Double, seedBaselineHr: Double): String {
+    activeBreakAdvisor.reset(seedBaselineRr = seedBaselineRr, seedBaselineHr = seedBaselineHr)
+    return activeBreakAdvisor.snapshotJson()
+}
+
+@JsExport
+fun updateBreakAdvisorJson(
+    timestampMs: Double,
+    subjectPresent: Boolean,
+    rrBrMin: Double,
+    rrSqi: Double,
+    breathCount: Int,
+    breathPhaseName: String,
+    lastBreathIntervalSec: Double,
+    motionGated: Boolean,
+    hrBpm: Double,
+    hrSqi: Double,
+    thermalSwingC: Double
+): String {
+    val phase = when (breathPhaseName.trim().uppercase()) {
+        "INHALE" -> BreathPhase.INHALE
+        "EXHALE" -> BreathPhase.EXHALE
+        else -> BreathPhase.IDLE
+    }
+    activeBreakAdvisor.update(
+        timestampMs = timestampMs,
+        subjectPresent = subjectPresent,
+        rrBrMin = rrBrMin,
+        rrSqi = rrSqi,
+        breathCount = breathCount,
+        breathPhase = phase,
+        lastBreathIntervalSec = lastBreathIntervalSec,
+        motionGated = motionGated,
+        hrBpm = hrBpm,
+        hrSqi = hrSqi,
+        thermalSwingC = thermalSwingC
+    )
+    return activeBreakAdvisor.snapshotJson()
+}
+
+@JsExport
+fun snoozeBreakAdvisorJson(durationSec: Double): String {
+    activeBreakAdvisor.snooze(durationSec)
+    return activeBreakAdvisor.snapshotJson()
+}
+
+@JsExport
+fun dismissBreakAdvisorJson(cooldownSec: Double): String {
+    activeBreakAdvisor.dismiss(cooldownSec)
+    return activeBreakAdvisor.snapshotJson()
+}
+
+@JsExport
+fun startBreakPacerJson(durationSec: Double): String {
+    activeBreakAdvisor.startGuidedPacer(durationSec)
+    return activeBreakAdvisor.snapshotJson()
+}
+
+@JsExport
+fun stopBreakPacerJson(): String {
+    activeBreakAdvisor.stopGuidedPacer()
+    return activeBreakAdvisor.snapshotJson()
+}
+
+@JsExport
+fun getBreakAdvisorJson(): String {
+    return activeBreakAdvisor.snapshotJson()
 }

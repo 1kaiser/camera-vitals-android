@@ -22,6 +22,7 @@ Zero-dependency Kotlin Multiplatform module compiling identically to **JVM** (`:
 | [ThermalFaceTracker.kt](src/commonMain/kotlin/com/example/cameravitals/core/ThermalFaceTracker.kt) | Pure-Kotlin zero-ML two-stage thermal head/nostril/cheek/chest tracker (`orientTempGrid`, 2x warm-skin + neck-constriction coarse lock, `64x64` DoG FFT phase correlation, `> 18 px/s` velocity gate, cool-room `P20` ref) |
 | [FaceProfileMatcher.kt](src/commonMain/kotlin/com/example/cameravitals/core/FaceProfileMatcher.kt) | Pure-Kotlin `96`-D illumination-invariant `YCbCr + |Gx|,|Gy|` face descriptor extractor (`32x32` RGB patch) and L2 cosine profile matcher |
 | [HeadPoseMath.kt](src/commonMain/kotlin/com/example/cameravitals/core/HeadPoseMath.kt) | 4x4 transformation matrix & landmark 3D head pose solver (`Yaw`/`Pitch`/`Roll`), angular velocity motion gate (`>50°/s`), active camera-facing cheek ROI selection (`|yaw|>12°`), roll/chin-compensated chest sternum placement, and steep-pose profile freeze (`|yaw|>26°` or `|pitch|>22°`) |
+| [BreakAdvisorEngine.kt](src/commonMain/kotlin/com/example/cameravitals/core/BreakAdvisorEngine.kt) | Strict-physiological desktop/mobile Break Coach (`CALIBRATING`/`MONITORING`/`SUGGESTED`/`PACING`/`SNOOZED`/`AWAY`/`COOLDOWN`): personal baseline (`90s`), `SCREEN_APNEA` & sustained `ELEVATED_RR_DRIFT` triggers with zero fixed time cap, `>=60s` away auto-reset, and live `BreathPhase`-synced 60s guided breathing pacer |
 | [VitalsSessionCoordinator.kt](src/commonMain/kotlin/com/example/cameravitals/core/VitalsSessionCoordinator.kt) | Time-throttled (`>= 250 ms`) HR/RR recomputation, simultaneous Finger PPG + Thermal/Concurrent Chest RR routing, `boxDyPatchPx`/`motionGated`, and JSON serializer |
 
 ## Web Export Bridge (`src/webMain/kotlin/com/example/cameravitals/core/JsVitalsBridge.kt`)
@@ -34,10 +35,11 @@ Exposes top-level `@JsExport` primitives across both `wasmJs` and `js(IR)`:
 - `pushThermalTempSample(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC)` & `pushThermalTempSampleGated(..., motionGated)`
 - `extractFaceDescriptorCsv(rgbLatin1)` & `matchFaceDescriptorJson(queryCsv, profilesPipeCsv, minScore, minMargin)`
 - `evalHeadPoseFromMatrixJson(matrixCsv, mirrorHorizontal)`
+- `resetBreakAdvisor(...)`, `updateBreakAdvisorJson(...)`, `snoozeBreakAdvisorJson(...)`, `dismissBreakAdvisorJson(...)`, `startBreakPacerJson(...)`, `stopBreakPacerJson()`, `getBreakAdvisorJson()`
 - `getVitalsSnapshotJson(forceRecompute)`
 
 ## Tests
 ```bash
 ./gradlew --max-workers=3 :vitals-core:jvmTest :vitals-core:wasmJsNodeTest :vitals-core:jsNodeTest
 ```
-All 11 synthetic tests in [VitalsCoreTest.kt](src/commonTest/kotlin/com/example/cameravitals/core/VitalsCoreTest.kt) (jittery-FPS Finger PPG, drifting-light Facial rPPG, `80x96` Torso RR + breath counter, Thermal RR w/ NUC jump + breath counter, static/uncovered gating, moving-head `ThermalFaceTracker`, `FaceProfileMatcher` illumination invariance, `HeadPoseMath` 3D matrix/landmark decomposition + cheek/roll/omega gating, and `CONCURRENT_BACK_PPG_FRONT_RR` simultaneous estimation) pass identically on JVM, WasmJS, and JS.
+All 14 synthetic tests in [VitalsCoreTest.kt](src/commonTest/kotlin/com/example/cameravitals/core/VitalsCoreTest.kt) (jittery-FPS Finger PPG, drifting-light Facial rPPG, `80x96` Torso RR + breath counter, Thermal RR w/ NUC jump + breath counter, static/uncovered gating, moving-head `ThermalFaceTracker`, `FaceProfileMatcher` illumination invariance, `HeadPoseMath` 3D matrix/landmark decomposition + cheek/roll/omega gating, `CONCURRENT_BACK_PPG_FRONT_RR` simultaneous estimation, and 3 `BreakAdvisorEngine` strict-physiological suites) pass identically on JVM, WasmJS, and JS.
