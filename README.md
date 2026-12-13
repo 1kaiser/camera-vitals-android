@@ -76,7 +76,7 @@ Both Android (`:app`) and the Webcam PWA (`web/`) feature **auto-start continuou
 | **`:vitals-core:wasmJsNodeTest`** | Same 10 synthetic unit tests in Node WasmGC | **10/10 passed** |
 | **`:vitals-core:jsNodeTest`** | Same 10 synthetic unit tests in Node JS(IR) | **10/10 passed** |
 | **`:app:testDebugUnitTest`** | 10 unit tests (rotations/inverse Camera2 mapping, `FillCenterViewportMapper`, `HeadPoseMath`, YUV, `Xtherm` + `ThermalRawCodec`, per-profile `ThermalFrameRecorder` w/ pose CSV, `OnDeviceBenchmark`) | **10/10 passed** |
-| **Redmi 13C 5G (`23124RN87I`) ADB** | Baseline on-device `OnDeviceBenchmark` (`arm64-v8a`) | PPG **`0.351 ms/frame`**, rPPG **`0.369 ms/frame`**, RR **`9.978 ms/frame`** incl. synthetic gen, `passed: true` |
+| **Redmi 13C 5G (`23124RN87I`) ADB** | Latest on-device `OnDeviceBenchmark` (`arm64-v8a`) + live Option A full-screen + HT-203U thermal PiP + MediaPipe XNNPACK | PPG **`0.212 ms/frame`**, rPPG **`0.134 ms/frame`**, RGB RR **`5.344 ms/frame`** (`5` breaths), Thermal RR **`0.022 ms/frame`** (`5` breaths), `ThermalFaceTracker` **`12.656 ms/frame`** (`locked: true`), `256x192` raw encode **`0.482 ms`**, **`passed: true`**, zero crashes |
 | **Headless Chrome PWA (`verify_pwa_chrome.py`)** | Auto-started live `640x480 @ 30 FPS` `.y4m` stream in `wasmJs` Web Worker (`16s` + Option A full-screen + IndexedDB v2 enrollment) | **`HR = 72.01 BPM`**, **`RR = 16.01 br/min`**, **`Breaths = 3 (INHALE)`**, **`Profiles = 2`**, `0` JS errors |
 | **Android Debug APK (`:app:assembleDebug`)** | Gradle AGP `9.0.1` + Kotlin `2.3.20` + CameraX `1.3.1` + MediaPipe Tasks Vision `0.10.26` (`face_landmarker.task`) + USB Host Bulk-UVC | Built `app-debug.apk` cleanly (`minSdk 24`, `targetSdk 36`) |
 
@@ -98,7 +98,12 @@ python3 -m http.server 8080 --directory web
 ```
 See [web/README.md](web/README.md) for Tailscale HTTPS and GitHub Pages PWA deployment.
 
-### 3. Deploy & Benchmark on Android Phone or Tablet via ADB
+### 3. Download Android APK (GitHub Releases)
+Prebuilt Android APK binaries (`minSdk 24`, `targetSdk 36`, `arm64-v8a` MediaPipe FaceLandmarker + USB-C HT-203U Bulk-UVC support) are attached to the [GitHub Releases](https://github.com/1kaiser/camera-vitals-android/releases/latest) page:
+- Latest release: **`v1.0.0-vitals`** (`camera-vitals-v1.0.0-debug.apk`)
+- **Xiaomi HyperOS note:** Uninstall any prior debug APK of `com.example.cameravitals` before installing a new APK if package confirmation is restricted or signature differs.
+
+### 4. Deploy & Benchmark on Android Phone or Tablet via ADB
 ```bash
 ./scripts/install_and_bench_adb.sh
 ```

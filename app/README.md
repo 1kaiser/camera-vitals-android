@@ -31,10 +31,14 @@ Measured host JVM throughput in [CameraRotationAndVitalsTest.kt](src/test/java/c
 - Thermal Airflow RR: **`0.022 ms/frame`** (`18.00 br/min` vs `18.0 br/min` truth, `5` breaths)
 - Two-stage `ThermalFaceTracker`: **`6.290 ms/frame`** on `192x256` moving-head suite (`locked: true`)
 
-Measured **Xiaomi Redmi 13C 5G (`23124RN87I`, `arm64-v8a`)** on-device CPU benchmark (`vitals_bench_result.json`, `passed: true`, zero crashes in `logcat`):
-- Contact PPG: **`0.351 ms/frame`** (`72.00 BPM`, `SQI 1.000`)
-- Facial rPPG (POS + CHROM): **`0.369 ms/frame`** (`64.00 BPM`, `SQI 1.000`)
-- Eulerian `80x96` Riesz RR: **`9.978 ms/frame`** incl. synthetic frame generation loop (`16.01 br/min`, `SQI 1.000`)
+Measured **Xiaomi Redmi 13C 5G (`23124RN87I`, `arm64-v8a`)** on-device CPU benchmark (`vitals_bench_result.json`, `passed: true`, MediaPipe XNNPACK delegate + Option A full-screen + USB-C HT-203U thermal PiP verified with zero crashes in `logcat`):
+- Contact PPG: **`0.212 ms/frame`** (`72.00 BPM`, `SQI 1.000`)
+- Facial rPPG (POS + CHROM): **`0.134 ms/frame`** (`64.00 BPM`, `SQI 1.000`)
+- Eulerian `80x96` Riesz RR: **`5.344 ms/frame`** (`16.01 br/min`, `SQI 1.000`, `5` breaths)
+- Thermal Airflow RR: **`0.022 ms/frame`** (`18.00 br/min`, `SQI 1.000`, `5` breaths)
+- Two-stage `ThermalFaceTracker`: **`12.656 ms/frame`** (`locked: true`), `256x192` raw encode **`0.482 ms`**
+
+Prebuilt APK downloads are published under [GitHub Releases (`v1.0.0-vitals`)](https://github.com/1kaiser/camera-vitals-android/releases/latest) (`camera-vitals-v1.0.0-debug.apk`). Note: on Xiaomi HyperOS, uninstall any previous debug APK before installing if package update confirmation is restricted.
 
 Preview on Redmi 13C 5G: [android_redmi13c_ppg.png](../docs/images/android_redmi13c_ppg.png).
 
