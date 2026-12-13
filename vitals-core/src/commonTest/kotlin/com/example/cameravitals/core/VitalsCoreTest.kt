@@ -394,4 +394,36 @@ class VitalsCoreTest {
         )
         assertTrue(fastTurn.angularSpeedDegPerSec > 50.0 && fastTurn.motionGated, "Rapid yaw turn should set motionGated=true")
     }
+
+    @Test
+    fun concurrentBackPpgAndFrontChestRrEstimateSimultaneously() {
+        val coord = VitalsSessionCoordinator(
+            mode = MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR,
+            targetDurationSec = 18.0,
+            torsoWidth = 24,
+            torsoHeight = 24
+        )
+        val patch = FloatArray(24 * 24)
+        for (i in 0 until 540) {
+            val tMs = i * (1000.0 / 30.0)
+            val tSec = tMs / 1000.0
+            val pulse = 2.0 * sin(2.0 * kotlin.math.PI * (72.0 / 60.0) * tSec)
+            val roi = doubleArrayOf(210.0 + pulse, 80.0 + 0.5 * pulse, 45.0 + 0.2 * pulse)
+            coord.pushFingerPpgRois(tMs, roi, roi, roi, roi, roi)
+
+            val dy = 1.4 * sin(2.0 * kotlin.math.PI * (16.0 / 60.0) * tSec)
+            for (y in 0 until 24) {
+                val ys = y - dy
+                val v = (0.5 + 0.28 * sin(2.0 * kotlin.math.PI * ys / 8.0)).toFloat().coerceIn(0f, 1f)
+                val rowOff = y * 24
+                for (x in 0 until 24) patch[rowOff + x] = v
+            }
+            coord.pushTorsoLumaFloats(tMs, patch)
+        }
+        val snap = coord.snapshot(forceRecompute = true)
+        val hr = snap.heartRate
+        val rr = snap.respRate
+        assertTrue(hr != null && abs(hr.bpm - 72.0) <= 1.0, "Expected PPG HR ~72 BPM, got ${hr?.bpm}")
+        assertTrue(rr != null && abs(rr.breathsPerMin - 16.0) <= 0.8 && rr.breathCount >= 4, "Expected RR ~16 br/min, got $rr")
+    }
 }

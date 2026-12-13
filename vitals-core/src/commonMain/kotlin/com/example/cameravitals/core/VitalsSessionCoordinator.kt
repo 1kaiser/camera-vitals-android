@@ -123,7 +123,7 @@ class VitalsSessionCoordinator(
 
     fun snapshot(forceRecompute: Boolean = false): DualVitalsSnapshot {
         val hr = when (mode) {
-            MeasurementMode.FINGER_PPG ->
+            MeasurementMode.FINGER_PPG, MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR ->
                 if (forceRecompute || cachedHr == null) ppgEngine.estimate(targetDurationSec).also { cachedHr = it } else cachedHr
             MeasurementMode.DUAL_WEBCAM_RPPG_RR ->
                 if (forceRecompute || cachedHr == null) rppgEngine.estimate(targetDurationSec).also { cachedHr = it } else cachedHr
@@ -132,7 +132,7 @@ class VitalsSessionCoordinator(
 
         val rr = when (mode) {
             MeasurementMode.FINGER_PPG, MeasurementMode.THERMAL_ONLY -> null
-            MeasurementMode.DUAL_WEBCAM_RPPG_RR, MeasurementMode.RESPIRATORY_ONLY ->
+            MeasurementMode.DUAL_WEBCAM_RPPG_RR, MeasurementMode.RESPIRATORY_ONLY, MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR ->
                 if (forceRecompute || cachedRr == null) rrEngine.estimate(targetDurationSec).also { cachedRr = it } else cachedRr
         }
 
@@ -156,11 +156,13 @@ class VitalsSessionCoordinator(
         }
 
         val elapsed = when (mode) {
-            MeasurementMode.FINGER_PPG -> ppgEngine.elapsedSeconds()
+            MeasurementMode.FINGER_PPG -> max(ppgEngine.elapsedSeconds(), thermalRrEngine.elapsedSeconds())
             MeasurementMode.DUAL_WEBCAM_RPPG_RR ->
                 max(max(rppgEngine.elapsedSeconds(), rrEngine.elapsedSeconds()), thermalRrEngine.elapsedSeconds())
             MeasurementMode.RESPIRATORY_ONLY ->
                 max(rrEngine.elapsedSeconds(), thermalRrEngine.elapsedSeconds())
+            MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR ->
+                max(max(ppgEngine.elapsedSeconds(), rrEngine.elapsedSeconds()), thermalRrEngine.elapsedSeconds())
             MeasurementMode.THERMAL_ONLY -> thermalRrEngine.elapsedSeconds()
         }
 

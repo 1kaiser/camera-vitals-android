@@ -63,8 +63,12 @@
         </div>
 
         <div class="thermal-bar">
-          <label for="thermalSelect" class="thermal-label">USB Thermal:</label>
+          <label for="thermalSelect" class="thermal-label">2nd Cam:</label>
           <select id="thermalSelect" class="select-input select-small"></select>
+          <select id="secondaryRoleSelect" class="select-input select-small" title="Role for secondary camera">
+            <option value="thermal" selected>Thermal RR</option>
+            <option value="finger_ppg">Finger PPG (HR)</option>
+          </select>
           <button id="thermalConnectBtn" class="btn btn-small" type="button">Connect Thermal</button>
           <button id="thermalRecBtn" class="btn btn-small" type="button">Record Thermal (0)</button>
           <button id="thermalExportBtn" class="btn btn-small" type="button" disabled>Export Frames</button>

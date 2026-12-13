@@ -29,6 +29,11 @@ if (typeof ArrayBuffer.isView === 'undefined') {
     }});
   }
 });
+if (typeof Math.log10 === 'undefined') {
+  Math.log10 = function (x) {
+    return Math.log(x) * Math.LOG10E;
+  };
+}
 if (typeof Math.hypot === 'undefined') {
   Math.hypot = function () {
     var y = 0;
@@ -40,11 +45,6 @@ if (typeof Math.hypot === 'undefined') {
       y += arguments[i] * arguments[i];
     }
     return Math.sqrt(y);
-  };
-}
-if (typeof Math.log10 === 'undefined') {
-  Math.log10 = function (x) {
-    return Math.log(x) * Math.LOG10E;
   };
 }
 //endregion

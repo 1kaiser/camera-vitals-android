@@ -412,4 +412,51 @@ class CameraRotationAndVitalsTest {
             CameraFpsSelector.selectMaxFpsPair(listOf(15 to 30, 30 to 30, 30 to 60))
         )
     }
+
+    @Test
+    fun coordinatorSupportsSimultaneousBackFingerPpgWithThermalOrConcurrentFrontRr() {
+        val fingerPlusThermal = VitalsSessionCoordinator(
+            mode = MeasurementMode.FINGER_PPG,
+            targetDurationSec = 18.0
+        )
+        for (i in 0 until 540) {
+            val tMs = i * (1000.0 / 30.0)
+            val tSec = tMs / 1000.0
+            val pulse = 2.0 * sin(2.0 * PI * (70.0 / 60.0) * tSec)
+            val roi = doubleArrayOf(210.0 + pulse, 80.0 + 0.4 * pulse, 42.0 + 0.1 * pulse)
+            fingerPlusThermal.pushFingerPpgRois(tMs, roi, roi, roi, roi, roi)
+            val tempC = 32.2 + 0.55 * sin(2.0 * PI * (18.0 / 60.0) * tSec)
+            fingerPlusThermal.pushThermalSample(tMs, tempC, 30.5, 24.0, 36.0)
+        }
+        val snap1 = fingerPlusThermal.snapshot(forceRecompute = true)
+        assertTrue(snap1.elapsedSec >= 17.5)
+        assertTrue(abs((snap1.heartRate?.bpm ?: 0.0) - 70.0) <= 1.0)
+        assertTrue(abs((snap1.thermalRespRate?.breathsPerMin ?: 0.0) - 18.0) <= 0.8)
+
+        val dualCam = VitalsSessionCoordinator(
+            mode = MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR,
+            targetDurationSec = 18.0
+        )
+        val tw = VitalsConstants.DEFAULT_TORSO_WIDTH
+        val th = VitalsConstants.DEFAULT_TORSO_HEIGHT
+        val patch = FloatArray(tw * th)
+        for (i in 0 until 540) {
+            val tMs = i * (1000.0 / 30.0)
+            val tSec = tMs / 1000.0
+            val pulse = 2.0 * sin(2.0 * PI * (68.0 / 60.0) * tSec)
+            val roi = doubleArrayOf(205.0 + pulse, 78.0 + 0.4 * pulse, 40.0)
+            dualCam.pushFingerPpgRois(tMs, roi, roi, roi, roi, roi)
+            val dy = 1.4 * sin(2.0 * PI * (15.0 / 60.0) * tSec)
+            for (py in 0 until th) {
+                val ys = py - dy
+                val v = (0.5 + 0.25 * sin(2.0 * PI * ys / 12.0)).toFloat().coerceIn(0f, 1f)
+                val off = py * tw
+                for (px in 0 until tw) patch[off + px] = v
+            }
+            dualCam.pushTorsoLumaFloats(tMs, patch)
+        }
+        val snap2 = dualCam.snapshot(forceRecompute = true)
+        assertTrue(abs((snap2.heartRate?.bpm ?: 0.0) - 68.0) <= 1.0)
+        assertTrue(abs((snap2.respRate?.breathsPerMin ?: 0.0) - 15.0) <= 0.8)
+    }
 }

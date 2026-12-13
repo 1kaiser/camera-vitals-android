@@ -24,8 +24,10 @@ import androidx.camera.camera2.interop.CaptureRequestOptions
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.ConcurrentCamera
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
@@ -116,6 +118,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.cameravitals.VitalsUiState
@@ -534,10 +537,11 @@ private fun FullScreenCaptureView(
     var showModeMenu by remember { mutableStateOf(false) }
 
     val heroModeTitle = when (state.mode) {
-        MeasurementMode.FINGER_PPG -> "Contact Finger PPG"
+        MeasurementMode.FINGER_PPG -> if (thermalLive) "Finger PPG (HR) + Thermal RR" else "Contact Finger PPG"
         MeasurementMode.DUAL_WEBCAM_RPPG_RR -> if (state.useFrontCamera) "Dual Front (HR + RR)" else "Dual Back (HR + RR)"
         MeasurementMode.RESPIRATORY_ONLY -> "Chest Respiratory Rate"
         MeasurementMode.THERMAL_ONLY -> "Thermal Airflow RR"
+        MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR -> "Dual-Cam (Back PPG + Front RR)"
     }
     val fpsVal = listOfNotNull(hr?.effectiveFps, rr?.effectiveFps, thermalRr?.effectiveFps).maxOrNull() ?: 0.0
     val timingPill = if (snap != null) {
@@ -548,28 +552,110 @@ private fun FullScreenCaptureView(
 
     val frostedBg = Color(0x8E12100F)
     val frostedBorder = Color(0x38FFFFFF)
+    val thermalInMain = (state.mode == MeasurementMode.THERMAL_ONLY) ||
+        (thermalLive && ((state.mode == MeasurementMode.FINGER_PPG) != state.thermalAsMainStage))
+    val cameraInPip = thermalLive && state.mode != MeasurementMode.THERMAL_ONLY && thermalInMain
 
     Box(modifier = modifier.fillMaxSize().background(Color(0xFF14171C))) {
-        // Layer 1: Edge-to-edge full-screen camera / thermal stream
+        // Layer 1 & 3: Edge-to-edge full-screen stage + persistent Corner PiP (tap-to-swap)
         if (state.mode == MeasurementMode.THERMAL_ONLY) {
             ThermalStageView(
                 state = state,
                 onDragThermal = viewModel::updateThermalRoiCenter,
                 onConnectClick = viewModel::connectOrDisconnectThermal,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().zIndex(0f)
             )
         } else {
-            CameraPreviewAndAnalyzer(
-                useFrontCamera = state.useFrontCamera,
-                torchEnabled = state.torchEnabled,
-                state = state,
-                viewModel = viewModel
-            )
-            RoiOverlayCanvas(
-                state = state,
-                onDragFace = viewModel::updateFaceRoiCenter,
-                onDragTorso = viewModel::updateTorsoRoiCenter
-            )
+            val camMod = if (cameraInPip) {
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 56.dp, end = 12.dp)
+                    .width(114.dp)
+                    .height(152.dp)
+                    .zIndex(3f)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color(0xFF14171C))
+                    .border(2.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(20.dp))
+            } else {
+                Modifier.fillMaxSize().zIndex(0f)
+            }
+            Box(modifier = camMod) {
+                CameraPreviewAndAnalyzer(
+                    useFrontCamera = state.useFrontCamera,
+                    torchEnabled = state.torchEnabled,
+                    state = state,
+                    viewModel = viewModel
+                )
+                if (!cameraInPip) {
+                    RoiOverlayCanvas(
+                        state = state,
+                        onDragFace = viewModel::updateFaceRoiCenter,
+                        onDragTorso = viewModel::updateTorsoRoiCenter
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(onClick = viewModel::toggleThermalMainStage)
+                    ) {
+                        Text(
+                            text = if (state.mode == MeasurementMode.FINGER_PPG) "PPG • Tap" else "Cam • Tap",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 6.dp)
+                                .background(Color(0x9912100F), CircleShape)
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            if (thermalLive) {
+                if (thermalInMain) {
+                    ThermalStageView(
+                        state = state,
+                        onDragThermal = viewModel::updateThermalRoiCenter,
+                        onConnectClick = viewModel::connectOrDisconnectThermal,
+                        modifier = Modifier.fillMaxSize().zIndex(1f)
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(top = 56.dp, end = 12.dp)
+                            .width(114.dp)
+                            .height(152.dp)
+                            .zIndex(3f)
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(Color(0xFF1B0D2E))
+                            .border(2.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(20.dp))
+                    ) {
+                        ThermalStageView(
+                            state = state,
+                            onDragThermal = viewModel::updateThermalRoiCenter,
+                            onConnectClick = viewModel::connectOrDisconnectThermal,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Text(
+                            text = "Swap ⇄",
+                            color = Color.White,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(6.dp)
+                                .background(Color(0xAA12100F), CircleShape)
+                                .clickable(onClick = viewModel::toggleThermalMainStage)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
         }
 
         // Layer 2: Top translucent floating controls bar
@@ -577,6 +663,7 @@ private fun FullScreenCaptureView(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
+                .zIndex(4f)
                 .background(Brush.verticalGradient(listOf(Color(0x9E000000), Color.Transparent)))
                 .statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
@@ -681,33 +768,12 @@ private fun FullScreenCaptureView(
             )
         }
 
-        // Layer 3: Corner PiP USB Thermal window when active during RGB modes
-        if (thermalLive && state.mode != MeasurementMode.THERMAL_ONLY) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 56.dp, end = 12.dp)
-                    .width(114.dp)
-                    .height(152.dp)
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(Color(0xFF1B0D2E))
-                    .border(2.dp, Color.White.copy(alpha = 0.85f), RoundedCornerShape(20.dp))
-            ) {
-                ThermalStageView(
-                    state = state,
-                    onDragThermal = viewModel::updateThermalRoiCenter,
-                    onConnectClick = viewModel::connectOrDisconnectThermal,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
         // Layer 4: Option A Progressive Scrim + Overlaid Frosted Metrics + Sparkline + Pure White CTA
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
+                .zIndex(4f)
         ) {
             Box(
                 modifier = Modifier
@@ -827,12 +893,16 @@ private fun FullScreenCaptureView(
                             expanded = showModeMenu,
                             onDismissRequest = { showModeMenu = false }
                         ) {
-                            listOf(
-                                MeasurementMode.DUAL_WEBCAM_RPPG_RR to "Dual HR + RR",
-                                MeasurementMode.RESPIRATORY_ONLY to "Chest RR Only",
-                                MeasurementMode.FINGER_PPG to "Finger PPG",
-                                MeasurementMode.THERMAL_ONLY to "Thermal Airflow RR"
-                            ).forEach { (m, label) ->
+                            val modeItems = buildList {
+                                add(MeasurementMode.DUAL_WEBCAM_RPPG_RR to "Dual HR + RR")
+                                add(MeasurementMode.RESPIRATORY_ONLY to "Chest RR Only")
+                                add(MeasurementMode.FINGER_PPG to "Finger PPG (+ Thermal)")
+                                if (state.hasConcurrentCameras) {
+                                    add(MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR to "Back PPG + Front RR")
+                                }
+                                add(MeasurementMode.THERMAL_ONLY to "Thermal Airflow RR")
+                            }
+                            modeItems.forEach { (m, label) ->
                                 DropdownMenuItem(
                                     text = { Text(if (m == state.mode) "✓ $label" else label, fontSize = 13.sp) },
                                     onClick = {
@@ -871,7 +941,10 @@ private fun FullScreenCaptureView(
                         }
                     }
 
-                    if (state.mode != MeasurementMode.THERMAL_ONLY && state.mode != MeasurementMode.FINGER_PPG) {
+                    if (state.mode != MeasurementMode.THERMAL_ONLY &&
+                        state.mode != MeasurementMode.FINGER_PPG &&
+                        state.mode != MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR
+                    ) {
                         OverlayTagPill(
                             text = if (state.useFrontCamera) "Flip -> Back" else "Flip -> Front",
                             highlighted = false,
@@ -879,7 +952,9 @@ private fun FullScreenCaptureView(
                         )
                     }
 
-                    if (!state.useFrontCamera && state.hasBackFlash && state.mode != MeasurementMode.THERMAL_ONLY) {
+                    if ((!state.useFrontCamera || state.mode == MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR) &&
+                        state.hasBackFlash && state.mode != MeasurementMode.THERMAL_ONLY
+                    ) {
                         OverlayTagPill(
                             text = if (state.torchEnabled) "Flash: On" else "Flash: Off",
                             highlighted = state.torchEnabled,
@@ -1189,6 +1264,9 @@ private fun CameraPane(
                     ModeChip("Finger PPG", MeasurementMode.FINGER_PPG, state.mode, viewModel::selectMode)
                     ModeChip("Dual HR+RR", MeasurementMode.DUAL_WEBCAM_RPPG_RR, state.mode, viewModel::selectMode)
                     ModeChip("Chest RR", MeasurementMode.RESPIRATORY_ONLY, state.mode, viewModel::selectMode)
+                    if (state.hasConcurrentCameras) {
+                        ModeChip("Back PPG+Front RR", MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR, state.mode, viewModel::selectMode)
+                    }
                     ModeChip("Thermal RR", MeasurementMode.THERMAL_ONLY, state.mode, viewModel::selectMode)
                 }
 
@@ -1210,7 +1288,8 @@ private fun CameraPane(
                     if (state.mode != MeasurementMode.THERMAL_ONLY) {
                         FilterChip(
                             selected = state.useFrontCamera,
-                            enabled = state.mode != MeasurementMode.FINGER_PPG,
+                            enabled = state.mode != MeasurementMode.FINGER_PPG &&
+                                state.mode != MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR,
                             shape = CircleShape,
                             colors = pillColors,
                             onClick = { viewModel.setCameraFacing(true) },
@@ -1218,6 +1297,7 @@ private fun CameraPane(
                         )
                         FilterChip(
                             selected = !state.useFrontCamera,
+                            enabled = state.mode != MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR,
                             shape = CircleShape,
                             colors = pillColors,
                             onClick = { viewModel.setCameraFacing(false) },
@@ -1225,7 +1305,9 @@ private fun CameraPane(
                         )
                     }
 
-                    if (!state.useFrontCamera && state.hasBackFlash && state.mode != MeasurementMode.THERMAL_ONLY) {
+                    if ((!state.useFrontCamera || state.mode == MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR) &&
+                        state.hasBackFlash && state.mode != MeasurementMode.THERMAL_ONLY
+                    ) {
                         IconButton(onClick = viewModel::toggleTorch, modifier = Modifier.size(32.dp)) {
                             Icon(
                                 if (state.torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
@@ -1311,10 +1393,11 @@ private fun CameraPane(
         val scrimBot = if (isThermalWarm) ThermalGoldBot else EspressoDeep
         val stageHeightMod = if (compact) Modifier.height(215.dp) else Modifier.aspectRatio(4f / 3f)
         val heroModeTitle = when (state.mode) {
-            MeasurementMode.FINGER_PPG -> "Contact Finger PPG"
+            MeasurementMode.FINGER_PPG -> if (thermalLive) "Finger PPG (HR) + Thermal RR" else "Contact Finger PPG"
             MeasurementMode.DUAL_WEBCAM_RPPG_RR -> "Dual Front/Back (HR + RR)"
             MeasurementMode.RESPIRATORY_ONLY -> "Torso Respiratory Rate"
             MeasurementMode.THERMAL_ONLY -> "Thermal Airflow RR"
+            MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR -> "Dual-Cam (Back PPG + Front RR)"
         }
         val heroBadgeText = state.snapshot?.let { snap ->
             val fps = listOfNotNull(
@@ -1715,12 +1798,15 @@ private fun HeroModeDots(
     inactiveColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val modes = listOf(
-        MeasurementMode.DUAL_WEBCAM_RPPG_RR,
-        MeasurementMode.RESPIRATORY_ONLY,
-        MeasurementMode.FINGER_PPG,
-        MeasurementMode.THERMAL_ONLY
-    )
+    val modes = buildList {
+        add(MeasurementMode.DUAL_WEBCAM_RPPG_RR)
+        add(MeasurementMode.RESPIRATORY_ONLY)
+        add(MeasurementMode.FINGER_PPG)
+        if (activeMode == MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR) {
+            add(MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR)
+        }
+        add(MeasurementMode.THERMAL_ONLY)
+    }
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -1894,6 +1980,7 @@ private fun CameraPreviewAndAnalyzer(
         }
     }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val backAnalysisExecutor = remember { Executors.newSingleThreadExecutor() }
     var boundCamera by remember { mutableStateOf<Camera?>(null) }
     val activeArrayRef = remember { AtomicReference<Rect?>(null) }
     val maxFpsRangeRef = remember { AtomicReference<Range<Int>?>(null) }
@@ -1905,7 +1992,13 @@ private fun CameraPreviewAndAnalyzer(
     val poseDetector = remember { MediaPipeFacePoseDetector(context.applicationContext) }
     val analyzer = remember {
         CameraVitalsAnalyzer(
-            modeProvider = { latestState.mode },
+            modeProvider = {
+                if (latestState.mode == MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR) {
+                    MeasurementMode.RESPIRATORY_ONLY
+                } else {
+                    latestState.mode
+                }
+            },
             faceRoiProvider = { latestState.faceRoi },
             torsoRoiProvider = { latestState.torsoRoi },
             mirrorProvider = { latestState.useFrontCamera },
@@ -1915,16 +2008,29 @@ private fun CameraPreviewAndAnalyzer(
             poseDetector = poseDetector
         )
     }
+    val backPpgAnalyzer = remember {
+        CameraVitalsAnalyzer(
+            modeProvider = { MeasurementMode.FINGER_PPG },
+            faceRoiProvider = { latestState.faceRoi },
+            torsoRoiProvider = { latestState.torsoRoi },
+            mirrorProvider = { false },
+            onAnalyzed = viewModel::onFrameAnalyzed,
+            autoTrackProvider = { false }
+        )
+    }
 
     DisposableEffect(Unit) {
         onDispose {
             analyzer.close()
+            backPpgAnalyzer.close()
             analysisExecutor.shutdown()
+            backAnalysisExecutor.shutdown()
             poseDetector.close()
         }
     }
 
-    LaunchedEffect(useFrontCamera) {
+    val isConcurrentMode = state.mode == MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR
+    LaunchedEffect(useFrontCamera, isConcurrentMode) {
         val providerFuture = ProcessCameraProvider.getInstance(context)
         providerFuture.addListener({
             val cameraProvider = providerFuture.get()
@@ -1934,27 +2040,31 @@ private fun CameraPreviewAndAnalyzer(
                 CameraSelector.DEFAULT_BACK_CAMERA
             }
 
+            fun pickMaxRangeForFacing(facing: Int): Range<Int>? {
+                return try {
+                    val camMgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return null
+                    for (camId in camMgr.cameraIdList) {
+                        val chars = camMgr.getCameraCharacteristics(camId)
+                        if (chars.get(CameraCharacteristics.LENS_FACING) == facing) {
+                            return CameraFpsSelector.selectMaxFpsRange(
+                                chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
+                            )
+                        }
+                    }
+                    null
+                } catch (_: Exception) {
+                    null
+                }
+            }
+
             val targetFacing = if (useFrontCamera) {
                 CameraCharacteristics.LENS_FACING_FRONT
             } else {
                 CameraCharacteristics.LENS_FACING_BACK
             }
-            var selectedFpsRange: Range<Int>? = null
-            try {
-                val camMgr = context.getSystemService(Context.CAMERA_SERVICE) as? CameraManager
-                if (camMgr != null) {
-                    for (camId in camMgr.cameraIdList) {
-                        val chars = camMgr.getCameraCharacteristics(camId)
-                        if (chars.get(CameraCharacteristics.LENS_FACING) == targetFacing) {
-                            val ranges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
-                            selectedFpsRange = CameraFpsSelector.selectMaxFpsRange(ranges)
-                            break
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-            }
-            maxFpsRangeRef.set(selectedFpsRange)
+            val selectedFpsRange = pickMaxRangeForFacing(targetFacing)
+            val backFpsRange = if (isConcurrentMode) pickMaxRangeForFacing(CameraCharacteristics.LENS_FACING_BACK) else selectedFpsRange
+            maxFpsRangeRef.set(if (isConcurrentMode) backFpsRange else selectedFpsRange)
             selectedFpsRange?.let {
                 Log.i("CameraVitals", "Selected max camera FPS range (front=$useFrontCamera): [${it.lower}, ${it.upper}]")
             }
@@ -2011,32 +2121,97 @@ private fun CameraPreviewAndAnalyzer(
                 .build()
                 .also { it.setAnalyzer(analysisExecutor, analyzer) }
 
-            try {
-                cameraProvider.unbindAll()
-                val cam = cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, imageAnalysis)
-                boundCamera = cam
+            var boundConcurrent = false
+            if (isConcurrentMode) {
                 try {
-                    val c2Info = androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo)
-                    activeArrayRef.set(c2Info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE))
-                    val rotDeg = cam.cameraInfo.getSensorRotationDegrees(previewView.display?.rotation ?: Surface.ROTATION_0)
-                    sensorOrientRef.set(rotDeg)
-                } catch (_: Exception) {
+                    val supportsPair = cameraProvider.availableConcurrentCameraInfos.any { pair ->
+                        pair.any { it.lensFacing == CameraSelector.LENS_FACING_FRONT } &&
+                            pair.any { it.lensFacing == CameraSelector.LENS_FACING_BACK }
+                    }
+                    if (supportsPair) {
+                        val backBuilder = ImageAnalysis.Builder()
+                            .setTargetResolution(Size(640, 480))
+                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        if (backFpsRange != null) {
+                            try {
+                                Camera2Interop.Extender(backBuilder)
+                                    .setCaptureRequestOption(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, backFpsRange)
+                            } catch (_: Exception) {
+                            }
+                        }
+                        val backAnalysis = backBuilder
+                            .build()
+                            .also { it.setAnalyzer(backAnalysisExecutor, backPpgAnalyzer) }
+
+                        val frontGroup = UseCaseGroup.Builder()
+                            .addUseCase(preview)
+                            .addUseCase(imageAnalysis)
+                            .build()
+                        val backGroup = UseCaseGroup.Builder()
+                            .addUseCase(backAnalysis)
+                            .build()
+                        val frontCfg = ConcurrentCamera.SingleCameraConfig(
+                            CameraSelector.DEFAULT_FRONT_CAMERA,
+                            frontGroup,
+                            lifecycleOwner
+                        )
+                        val backCfg = ConcurrentCamera.SingleCameraConfig(
+                            CameraSelector.DEFAULT_BACK_CAMERA,
+                            backGroup,
+                            lifecycleOwner
+                        )
+                        cameraProvider.unbindAll()
+                        val conc = cameraProvider.bindToLifecycle(listOf(frontCfg, backCfg))
+                        val frontCam = conc.cameras.firstOrNull { it.cameraInfo.lensFacing == CameraSelector.LENS_FACING_FRONT }
+                        val backCam = conc.cameras.firstOrNull { it.cameraInfo.lensFacing == CameraSelector.LENS_FACING_BACK }
+                        boundCamera = backCam ?: frontCam
+                        frontCam?.let { fc ->
+                            try {
+                                val c2Info = androidx.camera.camera2.interop.Camera2CameraInfo.from(fc.cameraInfo)
+                                activeArrayRef.set(c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE))
+                                sensorOrientRef.set(fc.cameraInfo.getSensorRotationDegrees(previewView.display?.rotation ?: Surface.ROTATION_0))
+                            } catch (_: Exception) {
+                            }
+                        }
+                        backCam?.let { bc ->
+                            bc.cameraControl.enableTorch(torchEnabled && bc.cameraInfo.hasFlashUnit())
+                        }
+                        boundConcurrent = true
+                    }
+                } catch (e: Exception) {
+                    Log.w("CameraVitals", "Concurrent front+back binding unavailable, falling back: ${e.message}")
                 }
-                cam.cameraControl.enableTorch(torchEnabled && cam.cameraInfo.hasFlashUnit())
-            } catch (_: Exception) {
-                boundCamera = null
+            }
+
+            if (!boundConcurrent) {
+                try {
+                    cameraProvider.unbindAll()
+                    val cam = cameraProvider.bindToLifecycle(lifecycleOwner, selector, preview, imageAnalysis)
+                    boundCamera = cam
+                    try {
+                        val c2Info = androidx.camera.camera2.interop.Camera2CameraInfo.from(cam.cameraInfo)
+                        activeArrayRef.set(c2Info.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE))
+                        val rotDeg = cam.cameraInfo.getSensorRotationDegrees(previewView.display?.rotation ?: Surface.ROTATION_0)
+                        sensorOrientRef.set(rotDeg)
+                    } catch (_: Exception) {
+                    }
+                    cam.cameraControl.enableTorch(torchEnabled && cam.cameraInfo.hasFlashUnit())
+                } catch (_: Exception) {
+                    boundCamera = null
+                }
             }
         }, ContextCompat.getMainExecutor(context))
     }
 
-    LaunchedEffect(torchEnabled, state.isMeasuring, boundCamera) {
+    LaunchedEffect(torchEnabled, state.isMeasuring, boundCamera, state.mode) {
         val cam = boundCamera ?: return@LaunchedEffect
         if (cam.cameraInfo.hasFlashUnit()) {
             cam.cameraControl.enableTorch(torchEnabled)
         }
         try {
             val c2 = Camera2CameraControl.from(cam.cameraControl)
-            val lock = state.isMeasuring && state.mode == MeasurementMode.FINGER_PPG
+            val lock = state.isMeasuring &&
+                (state.mode == MeasurementMode.FINGER_PPG || state.mode == MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR)
             val optBuilder = CaptureRequestOptions.Builder()
                 .setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, lock)
                 .setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, lock)

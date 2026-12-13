@@ -35,7 +35,8 @@ enum class MeasurementMode(val id: String) {
     FINGER_PPG("finger_ppg"),
     DUAL_WEBCAM_RPPG_RR("dual_rppg"),
     RESPIRATORY_ONLY("resp_only"),
-    THERMAL_ONLY("thermal_only");
+    THERMAL_ONLY("thermal_only"),
+    CONCURRENT_BACK_PPG_FRONT_RR("dual_cam_ppg_rr");
 
     companion object {
         fun fromId(id: String): MeasurementMode =

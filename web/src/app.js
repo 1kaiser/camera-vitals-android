@@ -57,6 +57,7 @@ const els = {
   cameraSelect: document.getElementById('cameraSelect'),
   mirrorBtn: document.getElementById('mirrorBtn'),
   thermalSelect: document.getElementById('thermalSelect'),
+  secondaryRoleSelect: document.getElementById('secondaryRoleSelect'),
   thermalConnectBtn: document.getElementById('thermalConnectBtn'),
   thermalRecBtn: document.getElementById('thermalRecBtn'),
   thermalExportBtn: document.getElementById('thermalExportBtn'),
@@ -216,6 +217,7 @@ const HERO_MODE_TITLES = {
   resp_only: 'Torso Respiratory Rate',
   finger_ppg: 'Contact Finger PPG',
   thermal_only: 'Thermal Airflow RR',
+  dual_cam_ppg_rr: 'Dual-Cam (Back PPG + Front RR)',
 };
 
 function applyHeroStyle(style) {
@@ -237,7 +239,8 @@ function syncHeroChrome() {
     d.classList.toggle('active', d.dataset.dotMode === currentMode);
   });
   if (els.heroStageCard) {
-    const thermalWarm = currentMode === 'thermal_only' || Boolean(thermalStream);
+    const isThermalRole = (els.secondaryRoleSelect?.value || 'thermal') === 'thermal';
+    const thermalWarm = currentMode === 'thermal_only' || (Boolean(thermalStream) && isThermalRole);
     els.heroStageCard.classList.toggle('hero-thermal-tone', thermalWarm);
   }
   if (els.fsProfilePill) {
@@ -245,7 +248,8 @@ function syncHeroChrome() {
     els.fsProfilePill.textContent = `${activeProfile?.name || 'Guest'} • ${lockTag}`;
   }
   if (els.fsThermalPill) {
-    els.fsThermalPill.textContent = thermalStream ? 'Thermal: On' : 'Thermal';
+    const isThermalRole = (els.secondaryRoleSelect?.value || 'thermal') === 'thermal';
+    els.fsThermalPill.textContent = thermalStream ? (isThermalRole ? 'Thermal: On' : '2nd PPG: On') : 'Thermal';
   }
   if (els.fsFacingPill) {
     els.fsFacingPill.textContent = cam.mirror ? 'Flip -> Back' : 'Flip -> Front';
@@ -257,7 +261,8 @@ function syncHeroChrome() {
     els.overlayRrTile.classList.toggle('hidden', currentMode === 'finger_ppg' || currentMode === 'thermal_only');
   }
   if (els.overlayThermalTile) {
-    els.overlayThermalTile.classList.toggle('hidden', currentMode !== 'thermal_only' && !thermalStream);
+    const isThermalRole = (els.secondaryRoleSelect?.value || 'thermal') === 'thermal';
+    els.overlayThermalTile.classList.toggle('hidden', currentMode !== 'thermal_only' && !(Boolean(thermalStream) && isThermalRole));
   }
 }
 
@@ -562,27 +567,53 @@ function maybeStoreThermalFrame(timestampMs, sample) {
   els.thermalExportBtn.disabled = recordedThermalFrames.length === 0;
 }
 
+const secondaryPpgCanvas = document.createElement('canvas');
+secondaryPpgCanvas.width = 64;
+secondaryPpgCanvas.height = 48;
+const secondaryPpgCtx = secondaryPpgCanvas.getContext('2d', { willReadFrequently: true });
+
 async function connectSecondaryThermal() {
   if (thermalStream) {
     stopSecondaryThermal();
     return;
   }
   const deviceId = els.thermalSelect.value;
+  const role = els.secondaryRoleSelect?.value || 'thermal';
   try {
-    thermalStream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: deviceId ? { deviceId: { exact: deviceId }, width: { ideal: 256 }, height: { ideal: 192 } } : { width: { ideal: 256 }, height: { ideal: 192 } },
-    });
+    const videoConstraint = role === 'finger_ppg'
+      ? (deviceId
+          ? { deviceId: { exact: deviceId }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } }
+          : { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 60 } })
+      : (deviceId
+          ? { deviceId: { exact: deviceId }, width: { ideal: 256 }, height: { ideal: 192 } }
+          : { width: { ideal: 256 }, height: { ideal: 192 } });
+    thermalStream = await navigator.mediaDevices.getUserMedia({ audio: false, video: videoConstraint });
     els.thermalVideo.srcObject = thermalStream;
     await els.thermalVideo.play();
     els.thermalStageFrame.classList.remove('hidden');
     els.stageGrid.classList.add('dual-stage');
-    els.thermalKpiRow.classList.remove('hidden');
-    els.thermalConnectBtn.textContent = 'Disconnect Thermal';
+    if (role === 'finger_ppg') {
+      currentMode = 'dual_cam_ppg_rr';
+      cam.setMode('resp_only');
+      els.thermalKpiRow.classList.add('hidden');
+      els.thermalConnectBtn.textContent = 'Disconnect 2nd Cam';
+      if (workerReady) {
+        worker.postMessage({
+          type: 'init',
+          mode: currentMode,
+          targetDurationSec: TARGET_DURATION_SEC,
+          torsoWidth: TORSO_PATCH_W,
+          torsoHeight: TORSO_PATCH_H,
+        });
+      }
+    } else {
+      els.thermalKpiRow.classList.remove('hidden');
+      els.thermalConnectBtn.textContent = 'Disconnect Thermal';
+    }
     syncHeroChrome();
     startSecondaryThermalLoop();
   } catch (err) {
-    els.statusLine.textContent = `Thermal camera error: ${err.message || err}`;
+    els.statusLine.textContent = `Secondary camera error: ${err.message || err}`;
   }
 }
 
@@ -600,7 +631,22 @@ function stopSecondaryThermal() {
   els.thermalVideo.srcObject = null;
   els.thermalStageFrame.classList.add('hidden');
   els.stageGrid.classList.remove('dual-stage');
-  els.thermalConnectBtn.textContent = 'Connect Thermal';
+  els.thermalConnectBtn.textContent = (els.secondaryRoleSelect?.value || 'thermal') === 'finger_ppg'
+    ? 'Connect 2nd Cam'
+    : 'Connect Thermal';
+  if (currentMode === 'dual_cam_ppg_rr') {
+    currentMode = 'dual_rppg';
+    cam.setMode('dual_rppg');
+    if (workerReady) {
+      worker.postMessage({
+        type: 'init',
+        mode: currentMode,
+        targetDurationSec: TARGET_DURATION_SEC,
+        torsoWidth: TORSO_PATCH_W,
+        torsoHeight: TORSO_PATCH_H,
+      });
+    }
+  }
   if (currentMode !== 'thermal_only') {
     els.thermalKpiRow.classList.add('hidden');
   }
@@ -609,14 +655,25 @@ function stopSecondaryThermal() {
 
 function drawSecondaryThermalOverlay() {
   const c = els.thermalOverlay;
-  const vw = els.thermalVideo.videoWidth || 256;
-  const vh = els.thermalVideo.videoHeight || 192;
+  const role = els.secondaryRoleSelect?.value || 'thermal';
+  const vw = els.thermalVideo.videoWidth || (role === 'finger_ppg' ? 320 : 256);
+  const vh = els.thermalVideo.videoHeight || (role === 'finger_ppg' ? 240 : 192);
   if (c.width !== vw || c.height !== vh) {
     c.width = vw;
     c.height = vh;
   }
   const ctx = c.getContext('2d');
   ctx.clearRect(0, 0, vw, vh);
+  if (role === 'finger_ppg') {
+    ctx.strokeStyle = 'rgba(244, 63, 94, 0.85)';
+    ctx.lineWidth = 2.5;
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.arc(vw * 0.5, vh * 0.5, Math.min(vw, vh) * 0.28, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    return;
+  }
   ctx.strokeStyle = '#d97706';
   ctx.lineWidth = 2;
   ctx.strokeRect(
@@ -632,10 +689,22 @@ function startSecondaryThermalLoop() {
   thermalTimer = setInterval(() => {
     if (!thermalStream) return;
     drawSecondaryThermalOverlay();
+    const role = els.secondaryRoleSelect?.value || 'thermal';
+    const ts = performance.now();
+    if (role === 'finger_ppg') {
+      if (els.thermalVideo.readyState < 2) return;
+      secondaryPpgCtx.drawImage(els.thermalVideo, 0, 0, 64, 48);
+      const data = secondaryPpgCtx.getImageData(0, 0, 64, 48).data;
+      const rois15 = cam._computeFiveFingerRois(data, 64, 48);
+      els.thermalPill.textContent = '2nd Cam: Finger PPG (HR)';
+      if (isMeasuring && workerReady) {
+        worker.postMessage({ type: 'finger_ppg', timestampMs: ts, rois15 });
+      }
+      return;
+    }
     const sample = cam.sampleThermalFromVideo(els.thermalVideo, secondaryThermalRoi);
     if (!sample) return;
     els.thermalPill.textContent = `Thermal ROI: ${sample.roiMeanTempC.toFixed(1)}°C`;
-    const ts = performance.now();
     maybeStoreThermalFrame(ts, sample);
     if (isMeasuring && workerReady) {
       worker.postMessage({
@@ -648,8 +717,17 @@ function startSecondaryThermalLoop() {
         motionGated: false,
       });
     }
-  }, 45);
+  }, 33);
 }
+
+els.secondaryRoleSelect?.addEventListener('change', () => {
+  if (!thermalStream) {
+    els.thermalConnectBtn.textContent = els.secondaryRoleSelect.value === 'finger_ppg'
+      ? 'Connect 2nd Cam'
+      : 'Connect Thermal';
+  }
+  syncHeroChrome();
+});
 
 els.mirrorBtn.addEventListener('click', () => {
   const nextMirror = !cam.mirror;
@@ -849,7 +927,7 @@ function updateDashboard(snap) {
   const hr = snap.heartRate;
   const rr = snap.respRate;
   const trr = snap.thermalRespRate;
-  const fps = hr?.effectiveFps || rr?.effectiveFps || trr?.effectiveFps || 0;
+  const fps = Math.max(hr?.effectiveFps || 0, rr?.effectiveFps || 0, trr?.effectiveFps || 0);
 
   els.fpsPill.textContent = `FPS: ${fps.toFixed(1)} | ${snap.elapsedSec.toFixed(1)} / ${snap.targetDurationSec.toFixed(0)}s`;
   els.progressFill.style.width = `${(snap.progress * 100).toFixed(1)}%`;

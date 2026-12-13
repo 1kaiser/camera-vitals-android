@@ -62,6 +62,8 @@ data class VitalsUiState(
     val ispFaceDetected: Boolean = false,
     val useFrontCamera: Boolean = true,
     val hasBackFlash: Boolean = true,
+    val hasConcurrentCameras: Boolean = false,
+    val thermalAsMainStage: Boolean = false,
     val torchEnabled: Boolean = false,
     val faceRoi: NormalizedRect = NormalizedRect(0.35f, 0.14f, 0.30f, 0.24f),
     val torsoRoi: NormalizedRect = NormalizedRect(0.14f, 0.44f, 0.72f, 0.48f),
@@ -165,7 +167,8 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
     fun applyInitialConfiguration(
         isTabletLayout: Boolean,
         hasBackFlash: Boolean,
-        explicitModeId: String?
+        hasConcurrentCameras: Boolean = false,
+        explicitModeId: String? = null
     ) {
         if (initializedDefaultMode && explicitModeId == null) return
         initializedDefaultMode = true
@@ -178,11 +181,16 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
                 mode = initialMode,
                 fullScreenCapture = !isTabletLayout,
                 hasBackFlash = hasBackFlash,
+                hasConcurrentCameras = hasConcurrentCameras,
                 useFrontCamera = initialMode != MeasurementMode.FINGER_PPG,
-                torchEnabled = initialMode == MeasurementMode.FINGER_PPG && hasBackFlash,
+                torchEnabled = (initialMode == MeasurementMode.FINGER_PPG || initialMode == MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR) && hasBackFlash,
                 statusText = defaultPromptForMode(initialMode)
             )
         }
+    }
+
+    fun toggleThermalMainStage() {
+        _uiState.update { it.copy(thermalAsMainStage = !it.thermalAsMainStage) }
     }
 
     fun selectMode(mode: MeasurementMode) {
@@ -194,13 +202,14 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update {
             val nextFront = when (mode) {
                 MeasurementMode.FINGER_PPG -> false
-                MeasurementMode.DUAL_WEBCAM_RPPG_RR -> true
+                MeasurementMode.DUAL_WEBCAM_RPPG_RR, MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR -> true
                 MeasurementMode.RESPIRATORY_ONLY, MeasurementMode.THERMAL_ONLY -> it.useFrontCamera
             }
             it.copy(
                 mode = mode,
                 isMeasuring = false,
                 useFrontCamera = nextFront,
+                thermalAsMainStage = false,
                 torchEnabled = false,
                 snapshot = null,
                 statusText = defaultPromptForMode(mode)
@@ -436,7 +445,8 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
             thermalRecorder.getStats().sessionDirPath.takeIf { it.isNotBlank() }
         } else null
         _uiState.update {
-            val useTorch = it.mode == MeasurementMode.FINGER_PPG && !it.useFrontCamera && it.hasBackFlash
+            val useTorch = (it.mode == MeasurementMode.FINGER_PPG && !it.useFrontCamera && it.hasBackFlash) ||
+                (it.mode == MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR && it.hasBackFlash)
             it.copy(
                 isMeasuring = true,
                 torchEnabled = useTorch,
@@ -451,11 +461,13 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
 
     fun onFrameAnalyzed(payload: AnalyzedFramePayload) {
         val state = _uiState.value
-        if (abs(payload.uprightAspect - state.cameraUprightAspect) > 0.01f) {
+        val allowConcurrentStream = state.mode == MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR &&
+            (payload.mode == MeasurementMode.FINGER_PPG || payload.mode == MeasurementMode.RESPIRATORY_ONLY)
+        if (payload.mode != state.mode && !allowConcurrentStream) return
+        if (state.mode == MeasurementMode.THERMAL_ONLY) return
+        if (payload.mode != MeasurementMode.FINGER_PPG && abs(payload.uprightAspect - state.cameraUprightAspect) > 0.01f) {
             _uiState.update { it.copy(cameraUprightAspect = payload.uprightAspect) }
         }
-        if (payload.mode != state.mode) return
-        if (state.mode == MeasurementMode.THERMAL_ONLY) return
 
         val rawPose = payload.headPose
         if (rawPose !== prevRawPoseRef) {
@@ -582,6 +594,7 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
                 }
             }
             MeasurementMode.THERMAL_ONLY -> Unit
+            MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR -> Unit
         }
 
         val computeMs = (System.nanoTime() - t0) / 1_000_000.0
@@ -1005,16 +1018,18 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     private fun defaultPromptForMode(mode: MeasurementMode): String = when (mode) {
-        MeasurementMode.FINGER_PPG -> "Cover rear camera + flash gently with fingertip, then tap Start."
+        MeasurementMode.FINGER_PPG -> "Cover rear camera + flash with fingertip; connect USB thermal for simultaneous RR."
         MeasurementMode.DUAL_WEBCAM_RPPG_RR -> "Align face & torso (Front/Back cam); plug USB thermal to fuse nasal RR."
         MeasurementMode.RESPIRATORY_ONLY -> "Choose Front or Back camera for chest RR; optionally connect USB thermal."
         MeasurementMode.THERMAL_ONLY -> "Connect USB-C thermal camera and drag Amber ROI over nostrils/mouth."
+        MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR -> "Place fingertip on rear lens + flash while facing front camera for simultaneous HR + Chest RR."
     }
 
     private fun activePromptForMode(mode: MeasurementMode): String = when (mode) {
-        MeasurementMode.FINGER_PPG -> "Measuring fingertip PPG... keep finger steady without pressing hard."
+        MeasurementMode.FINGER_PPG -> "Measuring fingertip PPG (+ USB Thermal RR if streaming)..."
         MeasurementMode.DUAL_WEBCAM_RPPG_RR -> "Measuring facial rPPG & chest motion (+ thermal if connected)..."
         MeasurementMode.RESPIRATORY_ONLY -> "Measuring chest breathing motion (+ thermal airflow if connected)..."
         MeasurementMode.THERMAL_ONLY -> "Measuring thermal nostril airflow oscillation..."
+        MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR -> "Dual-camera active: Rear Finger PPG HR + Front Chest RR..."
     }
 }

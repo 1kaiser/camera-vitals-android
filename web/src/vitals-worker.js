@@ -93,8 +93,8 @@ self.onmessage = async (ev) => {
     }
 
     const t0 = performance.now();
-    if (msg.type === 'finger_frame') {
-      const rois = msg.rois;
+    if (msg.type === 'finger_frame' || msg.type === 'finger_ppg') {
+      const rois = msg.rois15 || msg.rois;
       api.pushFingerPpgRois(
         msg.timestampMs,
         rois[0], rois[1], rois[2],

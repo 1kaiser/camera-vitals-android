@@ -472,7 +472,7 @@ class CameraVitalsAnalyzer(
                     )
                 }
 
-                MeasurementMode.THERMAL_ONLY -> Unit
+                MeasurementMode.THERMAL_ONLY, MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR -> Unit
             }
         } finally {
             image.close()

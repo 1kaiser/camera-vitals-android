@@ -33,9 +33,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val hasBackFlash = detectBackFlashAvailability()
+        val hasConcurrentCameras = packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_CONCURRENT)
         val isTablet = resources.configuration.smallestScreenWidthDp >= 600
         val explicitMode = intent.getStringExtra("mode")
-        viewModel.applyInitialConfiguration(isTablet, hasBackFlash, explicitMode)
+        viewModel.applyInitialConfiguration(isTablet, hasBackFlash, hasConcurrentCameras, explicitMode)
 
         if (intent.getBooleanExtra("run_bench", false)) {
             viewModel.runBenchmark()

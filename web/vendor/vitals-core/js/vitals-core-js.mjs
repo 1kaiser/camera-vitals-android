@@ -2740,6 +2740,7 @@ protoOf(VitalsSessionCoordinator).ra = function (forceRecompute) {
   var tmp;
   switch (this.k8_1.o_1) {
     case 0:
+    case 4:
       var tmp_0;
       if (forceRecompute || this.p8_1 == null) {
         // Inline function 'kotlin.also' call
@@ -2782,6 +2783,7 @@ protoOf(VitalsSessionCoordinator).ra = function (forceRecompute) {
       break;
     case 1:
     case 2:
+    case 4:
       var tmp_3;
       if (forceRecompute || this.q8_1 == null) {
         // Inline function 'kotlin.also' call
@@ -2827,25 +2829,40 @@ protoOf(VitalsSessionCoordinator).ra = function (forceRecompute) {
   var tmp_7;
   switch (this.k8_1.o_1) {
     case 0:
-      tmp_7 = this.l8_1.v4();
+      var tmp0 = this.l8_1.v4();
+      // Inline function 'kotlin.math.max' call
+
+      var b = this.o8_1.v4();
+      tmp_7 = Math.max(tmp0, b);
       break;
     case 1:
-      var tmp0 = this.m8_1.v4();
+      var tmp0_0 = this.m8_1.v4();
       // Inline function 'kotlin.math.max' call
 
-      var b = this.n8_1.v4();
-      var tmp0_0 = Math.max(tmp0, b);
-      // Inline function 'kotlin.math.max' call
-
-      var b_0 = this.o8_1.v4();
-      tmp_7 = Math.max(tmp0_0, b_0);
-      break;
-    case 2:
-      var tmp0_1 = this.n8_1.v4();
+      var b_0 = this.n8_1.v4();
+      var tmp0_1 = Math.max(tmp0_0, b_0);
       // Inline function 'kotlin.math.max' call
 
       var b_1 = this.o8_1.v4();
       tmp_7 = Math.max(tmp0_1, b_1);
+      break;
+    case 2:
+      var tmp0_2 = this.n8_1.v4();
+      // Inline function 'kotlin.math.max' call
+
+      var b_2 = this.o8_1.v4();
+      tmp_7 = Math.max(tmp0_2, b_2);
+      break;
+    case 4:
+      var tmp0_3 = this.l8_1.v4();
+      // Inline function 'kotlin.math.max' call
+
+      var b_3 = this.n8_1.v4();
+      var tmp0_4 = Math.max(tmp0_3, b_3);
+      // Inline function 'kotlin.math.max' call
+
+      var b_4 = this.o8_1.v4();
+      tmp_7 = Math.max(tmp0_4, b_4);
       break;
     case 3:
       tmp_7 = this.o8_1.v4();
@@ -2856,8 +2873,8 @@ protoOf(VitalsSessionCoordinator).ra = function (forceRecompute) {
   }
   var elapsed = tmp_7;
   // Inline function 'kotlin.math.max' call
-  var b_2 = this.j8_1;
-  var dur = Math.max(1.0, b_2);
+  var b_5 = this.j8_1;
+  var dur = Math.max(1.0, b_5);
   var progress = coerceIn(elapsed / dur, 0.0, 1.0);
   return new DualVitalsSnapshot(this.k8_1, elapsed, this.j8_1, progress, hr, rr, thermalRr, agreementDelta);
 };
@@ -2888,6 +2905,7 @@ var MeasurementMode_FINGER_PPG_instance;
 var MeasurementMode_DUAL_WEBCAM_RPPG_RR_instance;
 var MeasurementMode_RESPIRATORY_ONLY_instance;
 var MeasurementMode_THERMAL_ONLY_instance;
+var MeasurementMode_CONCURRENT_BACK_PPG_FRONT_RR_instance;
 function Companion() {
 }
 protoOf(Companion).eb = function (id) {
@@ -2915,7 +2933,7 @@ function Companion_getInstance() {
   return Companion_instance;
 }
 function values() {
-  return [MeasurementMode_FINGER_PPG_getInstance(), MeasurementMode_DUAL_WEBCAM_RPPG_RR_getInstance(), MeasurementMode_RESPIRATORY_ONLY_getInstance(), MeasurementMode_THERMAL_ONLY_getInstance()];
+  return [MeasurementMode_FINGER_PPG_getInstance(), MeasurementMode_DUAL_WEBCAM_RPPG_RR_getInstance(), MeasurementMode_RESPIRATORY_ONLY_getInstance(), MeasurementMode_THERMAL_ONLY_getInstance(), MeasurementMode_CONCURRENT_BACK_PPG_FRONT_RR_getInstance()];
 }
 function get_entries() {
   if ($ENTRIES == null)
@@ -2931,6 +2949,7 @@ function MeasurementMode_initEntries() {
   MeasurementMode_DUAL_WEBCAM_RPPG_RR_instance = new MeasurementMode('DUAL_WEBCAM_RPPG_RR', 1, 'dual_rppg');
   MeasurementMode_RESPIRATORY_ONLY_instance = new MeasurementMode('RESPIRATORY_ONLY', 2, 'resp_only');
   MeasurementMode_THERMAL_ONLY_instance = new MeasurementMode('THERMAL_ONLY', 3, 'thermal_only');
+  MeasurementMode_CONCURRENT_BACK_PPG_FRONT_RR_instance = new MeasurementMode('CONCURRENT_BACK_PPG_FRONT_RR', 4, 'dual_cam_ppg_rr');
 }
 var $ENTRIES;
 function MeasurementMode(name, ordinal, id) {
@@ -3083,6 +3102,10 @@ function MeasurementMode_RESPIRATORY_ONLY_getInstance() {
 function MeasurementMode_THERMAL_ONLY_getInstance() {
   MeasurementMode_initEntries();
   return MeasurementMode_THERMAL_ONLY_instance;
+}
+function MeasurementMode_CONCURRENT_BACK_PPG_FRONT_RR_getInstance() {
+  MeasurementMode_initEntries();
+  return MeasurementMode_CONCURRENT_BACK_PPG_FRONT_RR_instance;
 }
 function SignalQualityLevel_POOR_getInstance() {
   SignalQualityLevel_initEntries();
