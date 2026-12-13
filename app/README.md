@@ -8,17 +8,22 @@ Jetpack Compose Material 3 + CameraX application (`com.example.cameravitals`, `m
   - `maxWidth < 600.dp` (Phone): vertical compact layout with mode chips, `210.dp` CameraX stage + interactive ROI overlay, side-by-side HR/RR cards, filtered waveform canvas, FFT spectrum plot, and CSV export.
   - `maxWidth >= 600.dp` (Tablet / Foldable / Landscape): two-pane dashboard (`1.18f : 1f`) keeping the `4:3` camera stage on the left and live metrics/charts/history scrollable on the right.
 - **Flash-Aware Default Mode ([MainActivity.kt](src/main/java/com/example/cameravitals/MainActivity.kt))**: Inspects `CameraCharacteristics.FLASH_INFO_AVAILABLE` on the rear lens and screen width; flashless tablets and `>= 600.dp` layouts default to **Dual Front (HR + RR)**, while flash-equipped phones default to **Finger PPG** (with instant switching across all 3 modes).
-- **Rotation-Invariant YUV Sampling ([CameraVitalsAnalyzer.kt](src/main/java/com/example/cameravitals/camera/CameraVitalsAnalyzer.kt))**: Reads `YUV_420_888` buffers directly without per-frame `Bitmap` allocations and applies exact `UprightFrameMapper.uprightToRawNorm` transformations for `0°/90°/180°/270°` sensor orientations + front-camera mirroring so respiratory optical flow always aligns with gravity vertical.
+- **Rotation-Invariant YUV Sampling ([CameraVitalsAnalyzer.kt](src/main/java/com/example/cameravitals/camera/CameraVitalsAnalyzer.kt))**: Reads `YUV_420_888` buffers directly without per-frame `Bitmap` allocations and applies exact `UprightFrameMapper.uprightToRawNorm` transformations for `0°/90°/180°/270°` sensor orientations + front-camera mirroring so respiratory optical flow always aligns with gravity vertical on **both Front and Back cameras**.
+- **USB-C Thermal Camera + Raw Recorder ([ThermalCameraManager.kt](src/main/java/com/example/cameravitals/thermal/ThermalCameraManager.kt), [ThermalFrameRecorder.kt](src/main/java/com/example/cameravitals/thermal/ThermalFrameRecorder.kt))**:
+  - Zero-NDK Bulk-UVC driver (`BulkUvc.kt`, `Xtherm.kt`, `res/xml/device_filter.xml`) supporting HT-203U, InfiRay, and HIKMICRO `256x192` thermal cores with `0°/90°/180°/270°` rotation and horizontal flip for reversible front/back USB-C mounting.
+  - Draggable amber Nostril/Mouth Airflow ROI feeding `ThermalRespRateEngine` concurrently with Front or Back RGB Chest RR (`RGB vs Thermal Δ`).
+  - Asynchronous bounded-queue (`ArrayBlockingQueue(32)`) writer saving lossless little-endian `uint16` `%08d_thermal.raw` (`98,304` B), `thermal_frames.csv`, and `session_meta.json` into `files/thermal_sessions/thermal_<timestamp>/`.
 - **AE/AWB Lock & Torch Control**: Uses CameraX `Camera2CameraControl` interop for best-effort AE/AWB locking during Finger PPG measurements.
 
 ## Build, Unit Tests & Benchmarks
 ```bash
 ./gradlew --max-workers=3 :app:testDebugUnitTest :app:assembleDebug
 ```
-Measured host JVM throughput in [CameraRotationAndVitalsTest.kt](src/test/java/com/example/cameravitals/CameraRotationAndVitalsTest.kt):
-- Contact PPG: **`0.002 ms/frame`** (`72.00 BPM` vs `72.0 BPM` truth)
-- Facial rPPG (POS + CHROM): **`0.011 ms/frame`** (`64.00 BPM` vs `64.0 BPM` truth)
-- Eulerian `80x96` Riesz RR: **`0.919 ms/frame`** (`16.01 br/min` vs `16.0 br/min` truth)
+Measured host JVM throughput in [CameraRotationAndVitalsTest.kt](src/test/java/com/example/cameravitals/CameraRotationAndVitalsTest.kt) (6/6 tests passing):
+- Contact PPG: **`0.005 ms/frame`** (`72.00 BPM` vs `72.0 BPM` truth)
+- Facial rPPG (POS + CHROM): **`0.010 ms/frame`** (`64.00 BPM` vs `64.0 BPM` truth)
+- Eulerian `80x96` Riesz RR: **`0.617 ms/frame`** (`16.01 br/min` vs `16.0 br/min` truth)
+- Thermal Airflow RR: **`0.001 ms/frame`** (`18.00 br/min` vs `18.0 br/min` truth)
 
 Measured **Xiaomi Redmi 13C 5G (`23124RN87I`, `arm64-v8a`)** on-device CPU benchmark (`vitals_bench_result.json`, `passed: true`, zero crashes in `logcat`):
 - Contact PPG: **`0.351 ms/frame`** (`72.00 BPM`, `SQI 1.000`)
@@ -35,5 +40,5 @@ When an Android phone or tablet is attached via USB or Wireless Debugging:
 ./scripts/install_and_bench_adb.sh --screenshots
 ```
 The app also supports direct launch extras:
-- `--es mode finger_ppg|dual_rppg|resp_only`
+- `--es mode finger_ppg|dual_rppg|resp_only|thermal_only`
 - `--ez run_bench true` (writes JSON metrics to `/sdcard/Android/data/com.example.cameravitals/files/bench/vitals_bench_result.json`)

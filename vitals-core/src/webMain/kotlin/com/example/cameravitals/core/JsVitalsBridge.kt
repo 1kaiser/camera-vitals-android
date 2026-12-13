@@ -67,6 +67,17 @@ fun pushTorsoLumaLatin1(timestampMs: Double, lumaCodeUnits: String) {
 }
 
 @JsExport
+fun pushThermalTempSample(
+    timestampMs: Double,
+    roiMeanTempC: Double,
+    refMeanTempC: Double,
+    minTempC: Double,
+    maxTempC: Double
+) {
+    activeWebSession.pushThermalSample(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC)
+}
+
+@JsExport
 fun getVitalsSnapshotJson(forceRecompute: Boolean): String {
     return activeWebSession.snapshotJson(forceRecompute)
 }

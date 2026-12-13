@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0b1220" />
-  <title>Camera Vitals — Heart Rate &amp; Respiratory Rate</title>
+  <title>Camera Vitals — Heart Rate, Respiratory &amp; Thermal</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="stylesheet" href="./styles.css" />
@@ -14,8 +14,8 @@
     <div class="brand">
       <img src="./icons/icon-192.png" alt="Camera Vitals icon" class="brand-icon" />
       <div>
-        <h1>Camera Vitals</h1>
-        <p class="subtitle">Clean-room PPG, rPPG &amp; Eulerian Respiratory Monitor</p>
+        <h1>Camera Vitals + Thermal</h1>
+        <p class="subtitle">Clean-room PPG, rPPG, Eulerian &amp; Thermal Airflow Monitor</p>
       </div>
     </div>
     <div class="badges">
@@ -30,25 +30,43 @@
   </div>
 
   <main class="dashboard">
-    <!-- Left Pane: Camera Stage & Framing Controls -->
+    <!-- Left Pane: Camera + Secondary USB Thermal Stage -->
     <section class="card camera-pane">
       <div class="toolbar">
         <div class="mode-tabs" role="tablist" aria-label="Measurement Mode">
           <button id="modeDualBtn" class="tab-btn active" data-mode="dual_rppg" type="button">Dual Webcam (HR + RR)</button>
           <button id="modeRespBtn" class="tab-btn" data-mode="resp_only" type="button">Torso RR Only</button>
-          <button id="modePpgBtn" class="tab-btn" data-mode="finger_ppg" type="button">Finger PPG (Flash)</button>
+          <button id="modePpgBtn" class="tab-btn" data-mode="finger_ppg" type="button">Finger PPG</button>
+          <button id="modeThermalBtn" class="tab-btn" data-mode="thermal_only" type="button">Thermal RR</button>
         </div>
 
         <div class="cam-select-wrap">
-          <label for="cameraSelect" class="sr-only">Camera source</label>
+          <label for="cameraSelect" class="sr-only">Primary camera source</label>
           <select id="cameraSelect" class="select-input"></select>
+          <button id="mirrorBtn" class="btn btn-small" type="button" title="Toggle Front/Mirrored vs Rear/Unmirrored">Facing: Front</button>
         </div>
       </div>
 
-      <div class="stage-frame">
-        <video id="cameraVideo" playsinline muted autoplay class="mirrored"></video>
-        <canvas id="roiOverlay"></canvas>
-        <div class="stage-pill" id="fpsPill">FPS: -- | Timer: 0.0 / 30s</div>
+      <div class="thermal-bar">
+        <label for="thermalSelect" class="thermal-label">Secondary USB Thermal:</label>
+        <select id="thermalSelect" class="select-input select-small"></select>
+        <button id="thermalConnectBtn" class="btn btn-small" type="button">Connect Thermal</button>
+        <button id="thermalRecBtn" class="btn btn-small" type="button">Record Thermal (0)</button>
+        <button id="thermalExportBtn" class="btn btn-small" type="button" disabled>Export Frames</button>
+      </div>
+
+      <div class="stage-grid" id="stageGrid">
+        <div class="stage-frame" id="rgbStageFrame">
+          <video id="cameraVideo" playsinline muted autoplay class="mirrored"></video>
+          <canvas id="roiOverlay"></canvas>
+          <div class="stage-pill" id="fpsPill">FPS: -- | Timer: 0.0 / 30s</div>
+        </div>
+
+        <div class="stage-frame thermal-stage hidden" id="thermalStageFrame">
+          <video id="thermalVideo" playsinline muted autoplay></video>
+          <canvas id="thermalOverlay"></canvas>
+          <div class="stage-pill" id="thermalPill">Thermal: waiting</div>
+        </div>
       </div>
 
       <div class="action-bar">
@@ -64,7 +82,7 @@
       <div class="progress-track" aria-label="Measurement Progress">
         <div id="progressFill" class="progress-fill" style="width: 0%;"></div>
       </div>
-      <p id="statusLine" class="status-line">Allow camera access, align your face and upper torso (or fingertip for PPG), then press Start.</p>
+      <p id="statusLine" class="status-line">Allow camera access, align your face and upper torso (or fingertip / USB thermal), then press Start.</p>
     </section>
 
     <!-- Right Pane: Live Metrics, Waveforms, Spectrum & History -->
@@ -84,7 +102,7 @@
 
         <article class="card kpi-card kpi-rr">
           <div class="kpi-header">
-            <span class="kpi-title">Respiratory Rate</span>
+            <span class="kpi-title">RGB Chest RR</span>
             <span id="rrQualityBadge" class="badge badge-muted">WAITING</span>
           </div>
           <div class="kpi-value-row">
@@ -95,12 +113,39 @@
         </article>
       </div>
 
+      <div id="thermalKpiRow" class="kpi-grid hidden">
+        <article class="card kpi-card kpi-thermal">
+          <div class="kpi-header">
+            <span class="kpi-title">Thermal Airflow RR</span>
+            <span id="thermalQualityBadge" class="badge badge-muted">WAITING</span>
+          </div>
+          <div class="kpi-value-row">
+            <span id="thermalValue" class="kpi-value">--</span>
+            <span class="kpi-unit">br/min</span>
+          </div>
+          <div id="thermalMeta" class="kpi-meta">SQI: -- &bull; Swing: -- °C</div>
+        </article>
+
+        <article class="card kpi-card kpi-delta">
+          <div class="kpi-header">
+            <span class="kpi-title">RGB vs Thermal &Delta;</span>
+            <span id="deltaQualityBadge" class="badge badge-muted">SYNC</span>
+          </div>
+          <div class="kpi-value-row">
+            <span id="deltaValue" class="kpi-value">--</span>
+            <span class="kpi-unit">br/min</span>
+          </div>
+          <div id="deltaMeta" class="kpi-meta">Pair both cameras for cross-check</div>
+        </article>
+      </div>
+
       <article class="card chart-card">
         <div class="chart-header">
           <span>Filtered Physiological Waveforms</span>
           <span class="legend">
-            <i class="dot dot-hr"></i> Pulse (0.5–3.5 Hz)
-            <i class="dot dot-rr"></i> Breathing (0.1–1.0 Hz)
+            <i class="dot dot-hr"></i> Pulse
+            <i class="dot dot-rr"></i> Chest
+            <i class="dot dot-thermal"></i> Thermal
           </span>
         </div>
         <canvas id="waveformCanvas" width="600" height="170"></canvas>

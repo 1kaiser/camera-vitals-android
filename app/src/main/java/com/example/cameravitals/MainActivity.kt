@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
+import android.hardware.usb.UsbManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -35,6 +36,9 @@ class MainActivity : ComponentActivity() {
 
         if (intent.getBooleanExtra("run_bench", false)) {
             viewModel.runBenchmark()
+        }
+        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+            viewModel.thermalManager.scanAndConnect()
         }
 
         setContent {
@@ -80,6 +84,9 @@ class MainActivity : ComponentActivity() {
         }
         if (intent.getBooleanExtra("run_bench", false)) {
             viewModel.runBenchmark()
+        }
+        if (intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+            viewModel.thermalManager.scanAndConnect()
         }
     }
 

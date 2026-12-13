@@ -9,6 +9,26 @@ if (typeof ArrayBuffer.isView === 'undefined') {
     return a != null && a.__proto__ != null && a.__proto__.__proto__ === Int8Array.prototype.__proto__;
   };
 }
+[Int8Array, Int16Array, Uint16Array, Int32Array, Float32Array, Float64Array].forEach(function (TypedArray) {
+  if (typeof TypedArray.prototype.sort === 'undefined') {
+    Object.defineProperty(TypedArray.prototype, 'sort', {value: function (compareFunction) {
+      compareFunction = compareFunction || function (a, b) {
+        if (a < b)
+          return -1;
+        if (a > b)
+          return 1;
+        if (a === b) {
+          if (a !== 0)
+            return 0;
+          var ia = 1 / a;
+          return ia === 1 / b ? 0 : ia < 0 ? -1 : 1;
+        }
+        return a !== a ? b !== b ? 0 : 1 : -1;
+      };
+      return Array.prototype.sort.call(this, compareFunction || totalOrderComparator);
+    }});
+  }
+});
 if (typeof Math.log10 === 'undefined') {
   Math.log10 = function (x) {
     return Math.log(x) * Math.LOG10E;
@@ -203,6 +223,9 @@ protoOf(Enum).l = function (other) {
 };
 protoOf(Enum).m = function (other) {
   return this.l(other instanceof Enum ? other : THROW_CCE());
+};
+protoOf(Enum).equals = function (other) {
+  return this === other;
 };
 protoOf(Enum).toString = function () {
   return this.j_1;
@@ -909,6 +932,12 @@ function _init_properties_void_kt__3zg9as() {
     properties_initialized_void_kt_e4ret2 = true;
     VOID = void 0;
   }
+}
+function sort(_this__u8e3s4) {
+  // Inline function 'kotlin.js.nativeSort' call
+  var comparison = undefined;
+  // Inline function 'kotlin.js.asDynamic' call
+  _this__u8e3s4.sort(comparison);
 }
 function isWhitespaceImpl(_this__u8e3s4) {
   // Inline function 'kotlin.code' call
@@ -1669,6 +1698,7 @@ export {
   firstOrNull as firstOrNull1gk7vzkf4h3nq,
   first as first58ocm7j58k3q,
   last as last1vo29oleiqj36,
+  sort as sort305ye3gxc8ix,
   enumEntries as enumEntries20mr21zbe3az4,
   compare as compare2uud5j30pw5xc,
   divide as divide3tol6kxdi8xn6,

@@ -7,8 +7,13 @@ import com.example.cameravitals.camera.AnalyzedFramePayload
 import com.example.cameravitals.camera.NormalizedRect
 import com.example.cameravitals.core.DualVitalsSnapshot
 import com.example.cameravitals.core.MeasurementMode
-import com.example.cameravitals.core.VitalsConstants
 import com.example.cameravitals.core.VitalsSessionCoordinator
+import com.example.cameravitals.thermal.ThermalCameraManager
+import com.example.cameravitals.thermal.ThermalFrameData
+import com.example.cameravitals.thermal.ThermalFrameRecorder
+import com.example.cameravitals.thermal.ThermalRecordingStats
+import com.example.cameravitals.thermal.ThermalTempSampler
+import com.example.cameravitals.thermal.ThermalUiSnapshot
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +26,7 @@ data class SavedReading(
     val mode: MeasurementMode,
     val hrBpm: Double?,
     val rrBrMin: Double?,
+    val thermalRrBrMin: Double?,
     val hrSqi: Double,
     val rrSqi: Double
 )
@@ -34,9 +40,14 @@ data class VitalsUiState(
     val torchEnabled: Boolean = false,
     val faceRoi: NormalizedRect = NormalizedRect(0.35f, 0.14f, 0.30f, 0.24f),
     val torsoRoi: NormalizedRect = NormalizedRect(0.14f, 0.44f, 0.72f, 0.48f),
+    val thermalRoi: NormalizedRect = NormalizedRect(0.36f, 0.34f, 0.28f, 0.24f),
+    val thermalRotDeg: Int = 90,
+    val thermalMirrorH: Boolean = false,
+    val thermalSnapshot: ThermalUiSnapshot = ThermalUiSnapshot(),
+    val thermalRecording: ThermalRecordingStats = ThermalRecordingStats(),
     val snapshot: DualVitalsSnapshot? = null,
     val computeMs: Double = 0.0,
-    val statusText: String = "Align face and chest (or place fingertip over rear camera for PPG).",
+    val statusText: String = "Select Front/Back camera or connect USB thermal camera, then tap Start.",
     val history: List<SavedReading> = emptyList(),
     val lastExportMessage: String? = null,
     val benchmarkResult: BenchmarkSummary? = null
@@ -44,12 +55,34 @@ data class VitalsUiState(
 
 class VitalsViewModel(application: Application) : AndroidViewModel(application) {
     private val coordinator = VitalsSessionCoordinator()
-    private val tracePoints = ArrayList<TracePoint>(1000)
+    private val tracePoints = ArrayList<TracePoint>(1200)
     private var savedThisRun = false
     private var initializedDefaultMode = false
 
+    private val thermalRecorder = ThermalFrameRecorder(application)
+    val thermalManager = ThermalCameraManager(application, ::onThermalFrameArrived)
+
     private val _uiState = MutableStateFlow(VitalsUiState())
     val uiState: StateFlow<VitalsUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            thermalManager.uiState.collect { tSnap ->
+                _uiState.update {
+                    it.copy(
+                        thermalSnapshot = tSnap,
+                        thermalRecording = thermalRecorder.getStats()
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        thermalRecorder.shutdown()
+        thermalManager.close()
+    }
 
     fun applyInitialConfiguration(
         isTabletLayout: Boolean,
@@ -81,23 +114,36 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         tracePoints.clear()
         savedThisRun = false
         _uiState.update {
+            val nextFront = when (mode) {
+                MeasurementMode.FINGER_PPG -> false
+                MeasurementMode.DUAL_WEBCAM_RPPG_RR -> true
+                MeasurementMode.RESPIRATORY_ONLY, MeasurementMode.THERMAL_ONLY -> it.useFrontCamera
+            }
             it.copy(
                 mode = mode,
                 isMeasuring = false,
-                useFrontCamera = mode != MeasurementMode.FINGER_PPG,
+                useFrontCamera = nextFront,
                 torchEnabled = false,
                 snapshot = null,
                 statusText = defaultPromptForMode(mode)
             )
         }
-    }
-
-    fun toggleCameraLens() {
-        _uiState.update {
-            val nextFront = !it.useFrontCamera
-            it.copy(useFrontCamera = nextFront, torchEnabled = if (nextFront) false else it.torchEnabled)
+        if (mode == MeasurementMode.THERMAL_ONLY && !_uiState.value.thermalSnapshot.isStreaming) {
+            thermalManager.startStreaming()
         }
     }
+
+    fun setCameraFacing(useFront: Boolean) {
+        _uiState.update {
+            if (it.mode == MeasurementMode.FINGER_PPG && useFront) return@update it
+            it.copy(
+                useFrontCamera = useFront,
+                torchEnabled = if (useFront) false else it.torchEnabled
+            )
+        }
+    }
+
+    fun toggleCameraLens() = setCameraFacing(!_uiState.value.useFrontCamera)
 
     fun toggleTorch() {
         _uiState.update {
@@ -109,28 +155,53 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         _uiState.update { it.copy(continuous = enabled) }
     }
 
-    fun startOrStopMeasurement() {
-        val currentlyRunning = _uiState.value.isMeasuring
-        if (currentlyRunning) {
+    fun connectOrDisconnectThermal() {
+        if (_uiState.value.thermalSnapshot.isStreaming) {
+            if (thermalRecorder.isRecording()) {
+                val dir = thermalRecorder.stopSession()
+                _uiState.update {
+                    it.copy(
+                        thermalRecording = thermalRecorder.getStats(),
+                        lastExportMessage = dir?.let { d -> "Thermal raw saved: ${d.name}" }
+                    )
+                }
+            }
+            thermalManager.stopStreaming()
+        } else {
+            thermalManager.scanAndConnect()
+        }
+    }
+
+    fun rotateThermal90() {
+        val next = (_uiState.value.thermalRotDeg + 90) % 360
+        thermalManager.rotationDeg = next
+        _uiState.update { it.copy(thermalRotDeg = next) }
+    }
+
+    fun toggleThermalMirror() {
+        val next = !_uiState.value.thermalMirrorH
+        thermalManager.mirrorHorizontal = next
+        _uiState.update { it.copy(thermalMirrorH = next) }
+    }
+
+    fun toggleThermalRecording() {
+        if (thermalRecorder.isRecording()) {
+            val dir = thermalRecorder.stopSession()
             _uiState.update {
                 it.copy(
-                    isMeasuring = false,
-                    torchEnabled = false,
-                    statusText = "Measurement paused."
+                    thermalRecording = thermalRecorder.getStats(),
+                    lastExportMessage = dir?.let { d -> "Thermal raw saved: ${d.name}/" }
                 )
             }
         } else {
-            coordinator.reset()
-            tracePoints.clear()
-            savedThisRun = false
+            if (!_uiState.value.thermalSnapshot.isStreaming) {
+                thermalManager.startStreaming()
+            }
+            val dir = thermalRecorder.startSession(targetFps = 25)
             _uiState.update {
-                val useTorch = it.mode == MeasurementMode.FINGER_PPG && !it.useFrontCamera && it.hasBackFlash
                 it.copy(
-                    isMeasuring = true,
-                    torchEnabled = useTorch,
-                    snapshot = null,
-                    lastExportMessage = null,
-                    statusText = activePromptForMode(it.mode)
+                    thermalRecording = thermalRecorder.getStats(),
+                    lastExportMessage = "Recording raw 16-bit thermal -> ${dir.name}/"
                 )
             }
         }
@@ -154,9 +225,49 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun updateThermalRoiCenter(dxNorm: Float, dyNorm: Float) {
+        _uiState.update { st ->
+            val r = st.thermalRoi
+            val nx = (r.x + dxNorm).coerceIn(0.02f, 0.98f - r.w)
+            val ny = (r.y + dyNorm).coerceIn(0.02f, 0.98f - r.h)
+            st.copy(thermalRoi = r.copy(x = nx, y = ny))
+        }
+    }
+
+    fun startOrStopMeasurement() {
+        val currentlyRunning = _uiState.value.isMeasuring
+        if (currentlyRunning) {
+            val savedDir = if (thermalRecorder.isRecording()) thermalRecorder.stopSession() else null
+            _uiState.update {
+                it.copy(
+                    isMeasuring = false,
+                    torchEnabled = false,
+                    thermalRecording = thermalRecorder.getStats(),
+                    lastExportMessage = savedDir?.let { d -> "Thermal raw saved: ${d.name}/" } ?: it.lastExportMessage,
+                    statusText = "Measurement paused."
+                )
+            }
+        } else {
+            coordinator.reset()
+            tracePoints.clear()
+            savedThisRun = false
+            _uiState.update {
+                val useTorch = it.mode == MeasurementMode.FINGER_PPG && !it.useFrontCamera && it.hasBackFlash
+                it.copy(
+                    isMeasuring = true,
+                    torchEnabled = useTorch,
+                    snapshot = null,
+                    lastExportMessage = null,
+                    statusText = activePromptForMode(it.mode)
+                )
+            }
+        }
+    }
+
     fun onFrameAnalyzed(payload: AnalyzedFramePayload) {
         val state = _uiState.value
         if (!state.isMeasuring || payload.mode != state.mode) return
+        if (state.mode == MeasurementMode.THERMAL_ONLY) return
 
         val t0 = System.nanoTime()
         when (payload.mode) {
@@ -184,10 +295,60 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
                     coordinator.pushTorsoLumaFloats(payload.timestampMs, it)
                 }
             }
+            MeasurementMode.THERMAL_ONLY -> Unit
         }
 
-        val snap = coordinator.snapshot(forceRecompute = false)
         val computeMs = (System.nanoTime() - t0) / 1_000_000.0
+        publishSnapshot(computeMs)
+    }
+
+    private fun onThermalFrameArrived(frame: ThermalFrameData) {
+        val state = _uiState.value
+        val sample = ThermalTempSampler.sampleRoiAndReference(
+            tempGridC = frame.tempGridC,
+            srcW = frame.width,
+            srcH = frame.height,
+            rotationDeg = state.thermalRotDeg,
+            mirrorH = state.thermalMirrorH,
+            roi = state.thermalRoi
+        )
+
+        var thermalComputeMs = state.computeMs
+        if (state.isMeasuring) {
+            val t0 = System.nanoTime()
+            coordinator.pushThermalSample(
+                timestampMs = frame.timestampMs.toDouble(),
+                roiMeanTempC = sample.roiMeanTempC,
+                refMeanTempC = sample.refMeanTempC,
+                minTempC = frame.minTempC.toDouble(),
+                maxTempC = frame.maxTempC.toDouble()
+            )
+            thermalComputeMs = (System.nanoTime() - t0) / 1_000_000.0
+            if (state.mode == MeasurementMode.THERMAL_ONLY) {
+                publishSnapshot(thermalComputeMs)
+            }
+        }
+
+        if (thermalRecorder.isRecording()) {
+            val snap = _uiState.value.snapshot
+            thermalRecorder.enqueueFrame(
+                frame = frame,
+                roiMeanC = sample.roiMeanTempC,
+                refMeanC = sample.refMeanTempC,
+                roi = state.thermalRoi,
+                hrBpm = snap?.heartRate?.bpm?.takeIf { it > 0.0 },
+                rgbRrBrMin = snap?.respRate?.breathsPerMin?.takeIf { it > 0.0 },
+                thermalRrBrMin = snap?.thermalRespRate?.breathsPerMin?.takeIf { it > 0.0 },
+                cameraFacing = if (state.useFrontCamera) "front" else "back",
+                thermalRotDeg = state.thermalRotDeg
+            )
+            _uiState.update { it.copy(thermalRecording = thermalRecorder.getStats()) }
+        }
+    }
+
+    private fun publishSnapshot(computeMs: Double) {
+        val state = _uiState.value
+        val snap = coordinator.snapshot(forceRecompute = false)
 
         tracePoints.add(
             TracePoint(
@@ -195,11 +356,13 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
                 hrBpm = snap.heartRate?.bpm?.takeIf { it > 0.0 },
                 hrSqi = snap.heartRate?.confidenceSqi,
                 rrBrMin = snap.respRate?.breathsPerMin?.takeIf { it > 0.0 },
-                rrSqi = snap.respRate?.confidenceSqi
+                rrSqi = snap.respRate?.confidenceSqi,
+                thermalRrBrMin = snap.thermalRespRate?.breathsPerMin?.takeIf { it > 0.0 },
+                thermalSqi = snap.thermalRespRate?.confidenceSqi
             )
         )
 
-        var nextMeasuring = true
+        var nextMeasuring = state.isMeasuring
         var nextTorch = state.torchEnabled
         var nextHistory = state.history
         var nextStatus = activePromptForMode(state.mode)
@@ -211,14 +374,18 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
                 mode = snap.mode,
                 hrBpm = snap.heartRate?.bpm?.takeIf { it > 0.0 },
                 rrBrMin = snap.respRate?.breathsPerMin?.takeIf { it > 0.0 },
+                thermalRrBrMin = snap.thermalRespRate?.breathsPerMin?.takeIf { it > 0.0 },
                 hrSqi = snap.heartRate?.confidenceSqi ?: 0.0,
-                rrSqi = snap.respRate?.confidenceSqi ?: 0.0
+                rrSqi = snap.respRate?.confidenceSqi ?: (snap.thermalRespRate?.confidenceSqi ?: 0.0)
             )
             nextHistory = listOf(reading) + state.history.take(9)
             if (!state.continuous) {
                 nextMeasuring = false
                 nextTorch = false
                 nextStatus = "30-second capture complete."
+                if (thermalRecorder.isRecording()) {
+                    thermalRecorder.stopSession()
+                }
             }
         }
 
@@ -229,6 +396,7 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
                 isMeasuring = nextMeasuring,
                 torchEnabled = nextTorch,
                 history = nextHistory,
+                thermalRecording = thermalRecorder.getStats(),
                 statusText = nextStatus
             )
         }
@@ -249,7 +417,8 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
                     statusText = "Benchmark ${if (summary.passed) "PASSED" else "FAILED"}: " +
                         "PPG ${"%.2f".format(summary.ppgFrameMs)}ms, " +
                         "rPPG ${"%.2f".format(summary.rppgFrameMs)}ms, " +
-                        "RR ${"%.2f".format(summary.rrFrameMs)}ms/frame"
+                        "RR ${"%.2f".format(summary.rrFrameMs)}ms, " +
+                        "Thermal ${"%.2f".format(summary.thermalFrameMs)}ms"
                 )
             }
         }
@@ -257,13 +426,15 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun defaultPromptForMode(mode: MeasurementMode): String = when (mode) {
         MeasurementMode.FINGER_PPG -> "Cover rear camera + flash gently with fingertip, then tap Start."
-        MeasurementMode.DUAL_WEBCAM_RPPG_RR -> "Position face in Cyan box & upper torso in Green box, then tap Start."
-        MeasurementMode.RESPIRATORY_ONLY -> "Keep upper torso centered in the Green 5-ROI box and breathe naturally."
+        MeasurementMode.DUAL_WEBCAM_RPPG_RR -> "Align face & torso (Front/Back cam); plug USB thermal to fuse nasal RR."
+        MeasurementMode.RESPIRATORY_ONLY -> "Choose Front or Back camera for chest RR; optionally connect USB thermal."
+        MeasurementMode.THERMAL_ONLY -> "Connect USB-C thermal camera and drag Amber ROI over nostrils/mouth."
     }
 
     private fun activePromptForMode(mode: MeasurementMode): String = when (mode) {
         MeasurementMode.FINGER_PPG -> "Measuring fingertip PPG... keep finger steady without pressing hard."
-        MeasurementMode.DUAL_WEBCAM_RPPG_RR -> "Measuring facial rPPG & chest motion... sit comfortably."
-        MeasurementMode.RESPIRATORY_ONLY -> "Measuring upper-torso breathing motion..."
+        MeasurementMode.DUAL_WEBCAM_RPPG_RR -> "Measuring facial rPPG & chest motion (+ thermal if connected)..."
+        MeasurementMode.RESPIRATORY_ONLY -> "Measuring chest breathing motion (+ thermal airflow if connected)..."
+        MeasurementMode.THERMAL_ONLY -> "Measuring thermal nostril airflow oscillation..."
     }
 }

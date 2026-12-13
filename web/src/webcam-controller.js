@@ -1,5 +1,7 @@
 export const TORSO_PATCH_W = 80;
 export const TORSO_PATCH_H = 96;
+export const THERMAL_CAPTURE_W = 160;
+export const THERMAL_CAPTURE_H = 120;
 
 export class WebcamController {
   constructor({ videoEl, overlayCanvas, onFrameData, onCapabilities, onError }) {
@@ -11,7 +13,6 @@ export class WebcamController {
     this.onCapabilities = onCapabilities;
     this.onError = onError;
 
-    // Offscreen work canvases (never added to DOM)
     this.sampleCanvas = document.createElement('canvas');
     this.sampleCanvas.width = 160;
     this.sampleCanvas.height = 120;
@@ -32,9 +33,9 @@ export class WebcamController {
     this.rvfcHandle = null;
     this.rafHandle = null;
 
-    // Normalized [0..1] ROI boxes in raw (unmirrored) frame coordinates
     this.faceRoi = { x: 0.38, y: 0.12, w: 0.24, h: 0.24 };
     this.torsoRoi = { x: 0.16, y: 0.42, w: 0.68, h: 0.50 };
+    this.thermalRoi = { x: 0.36, y: 0.34, w: 0.28, h: 0.24 };
     this.roiLocked = false;
     this.dragTarget = null;
     this.dragOffset = { dx: 0, dy: 0 };
@@ -61,7 +62,7 @@ export class WebcamController {
     };
     if (deviceId) {
       videoConstraints.deviceId = { exact: deviceId };
-    } else if (this.mode === 'finger_ppg') {
+    } else if (this.mode === 'finger_ppg' || !this.mirror) {
       videoConstraints.facingMode = { ideal: 'environment' };
     } else {
       videoConstraints.facingMode = { ideal: 'user' };
@@ -96,8 +97,7 @@ export class WebcamController {
       await this.setTorch(true);
     }
 
-    this.mirror = this.mode !== 'finger_ppg';
-    this.video.classList.toggle('mirrored', this.mirror);
+    this.video.classList.toggle('mirrored', this.mirror && this.mode !== 'finger_ppg');
     this._syncOverlaySize();
     this.onCapabilities?.(this.capabilities);
   }
@@ -129,14 +129,16 @@ export class WebcamController {
 
   setMode(mode) {
     this.mode = mode;
-    this.mirror = mode !== 'finger_ppg';
-    this.video.classList.toggle('mirrored', this.mirror);
+    if (mode === 'finger_ppg') {
+      this.mirror = false;
+    }
+    this.video.classList.toggle('mirrored', this.mirror && mode !== 'finger_ppg');
   }
 
-  resetDefaultRois() {
-    this.faceRoi = { x: 0.38, y: 0.12, w: 0.24, h: 0.24 };
-    this.torsoRoi = { x: 0.16, y: 0.42, w: 0.68, h: 0.50 };
-    this.roiLocked = false;
+  setMirror(mirrored) {
+    this.mirror = Boolean(mirrored);
+    this.video.classList.toggle('mirrored', this.mirror && this.mode !== 'finger_ppg');
+    this.drawOverlay(null);
   }
 
   autoFrameFromCurrentVideo() {
@@ -183,7 +185,6 @@ export class WebcamController {
 
     this.faceRoi = { x: fx, y: fy, w: fw, h: fh };
 
-    // Bae et al. (2022) torso proportions: width = 2.5x face_w, height = 1.4x face_h below face
     const tw = Math.min(0.88, Math.max(0.40, 2.5 * fw));
     const th = Math.min(0.58, Math.max(0.32, 1.4 * fh));
     const tx = Math.min(0.96 - tw, Math.max(0.04, fx + fw * 0.5 - tw * 0.5));
@@ -199,8 +200,7 @@ export class WebcamController {
     this.running = true;
     this._syncOverlaySize();
 
-    // Auto-calibrate ROI once when starting a webcam session if user hasn't dragged manually
-    if (this.mode !== 'finger_ppg' && !this.roiLocked) {
+    if ((this.mode === 'dual_rppg' || this.mode === 'resp_only') && !this.roiLocked) {
       this.autoFrameFromCurrentVideo();
     }
 
@@ -271,6 +271,23 @@ export class WebcamController {
       return;
     }
 
+    if (this.mode === 'thermal_only') {
+      const sample = this.sampleThermalFromVideo(this.video, this.thermalRoi);
+      if (sample) {
+        this.onFrameData?.({
+          type: 'thermal_sample',
+          timestampMs,
+          roiMeanTempC: sample.roiMeanTempC,
+          refMeanTempC: sample.refMeanTempC,
+          minTempC: sample.minTempC,
+          maxTempC: sample.maxTempC,
+          rawThermalFrame: sample,
+        });
+      }
+      this.drawOverlay(null);
+      return;
+    }
+
     let faceRgb = null;
     if (this.mode === 'dual_rppg') {
       const sw = this.sampleCanvas.width;
@@ -280,7 +297,6 @@ export class WebcamController {
       faceRgb = this._sampleFaceRgb(data, sw, sh, this.faceRoi);
     }
 
-    // Extract cropped Upper-Torso ROI directly into 80x96 offscreen canvas
     const sx = Math.floor(this.torsoRoi.x * vw);
     const sy = Math.floor(this.torsoRoi.y * vh);
     const swCrop = Math.max(8, Math.floor(this.torsoRoi.w * vw));
@@ -301,8 +317,54 @@ export class WebcamController {
     });
   }
 
+  sampleThermalFromVideo(videoEl, roi) {
+    if (!videoEl.videoWidth || !videoEl.videoHeight || videoEl.readyState < 2) return null;
+    const w = THERMAL_CAPTURE_W;
+    const h = THERMAL_CAPTURE_H;
+    this.sampleCtx.drawImage(videoEl, 0, 0, w, h);
+    const rgba = this.sampleCtx.getImageData(0, 0, w, h).data;
+    const luma = new Uint8Array(w * h);
+
+    // Map grayscale intensity 0..255 linearly onto relative 20..40 °C span for UVC thermal webcams
+    const scaleC = 20.0 / 255.0;
+    let roiSum = 0, roiCnt = 0;
+    let refSum = 0, refCnt = 0;
+    let minC = 999.0, maxC = -999.0;
+
+    const x0 = Math.floor(roi.x * w);
+    const y0 = Math.floor(roi.y * h);
+    const x1 = Math.ceil((roi.x + roi.w) * w);
+    const y1 = Math.ceil((roi.y + roi.h) * h);
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = y * w + x;
+        const p = idx * 4;
+        const yVal = (77 * rgba[p] + 150 * rgba[p + 1] + 29 * rgba[p + 2]) >> 8;
+        luma[idx] = yVal;
+        const tempC = 20.0 + yVal * scaleC;
+        if (tempC < minC) minC = tempC;
+        if (tempC > maxC) maxC = tempC;
+        if (x >= x0 && x <= x1 && y >= y0 && y <= y1) {
+          roiSum += tempC;
+          roiCnt++;
+        } else {
+          refSum += tempC;
+          refCnt++;
+        }
+      }
+    }
+
+    return {
+      luma,
+      roiMeanTempC: roiCnt > 0 ? roiSum / roiCnt : 28.0,
+      refMeanTempC: refCnt > 0 ? refSum / refCnt : Number.NaN,
+      minTempC: minC,
+      maxTempC: maxC,
+    };
+  }
+
   _computeFiveFingerRois(data, w, h) {
-    // 5 ROIs per Bae et al. (2022): Full, Left, Right, Top, Bottom
     const sumR = new Float64Array(5);
     const sumG = new Float64Array(5);
     const sumB = new Float64Array(5);
@@ -391,10 +453,24 @@ export class WebcamController {
       return;
     }
 
+    const useMirror = this.mirror && this.mode !== 'finger_ppg';
     const toDisplayRect = (roi) => {
-      const rx = this.mirror ? (1 - roi.x - roi.w) : roi.x;
+      const rx = useMirror ? (1 - roi.x - roi.w) : roi.x;
       return { x: rx * w, y: roi.y * h, w: roi.w * w, h: roi.h * h };
     };
+
+    if (this.mode === 'thermal_only') {
+      const nr = toDisplayRect(this.thermalRoi);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(nr.x, nr.y, nr.w, nr.h);
+      ctx.fillStyle = 'rgba(11, 18, 32, 0.78)';
+      ctx.fillRect(nr.x, Math.max(2, nr.y - 22), 145, 20);
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = '600 12px system-ui, sans-serif';
+      ctx.fillText('Thermal Nostril ROI', nr.x + 6, Math.max(16, nr.y - 8));
+      return;
+    }
 
     if (this.mode === 'dual_rppg') {
       const fr = toDisplayRect(this.faceRoi);
@@ -408,7 +484,6 @@ export class WebcamController {
       ctx.fillText('Face rPPG ROI', fr.x + 6, Math.max(16, fr.y - 8));
     }
 
-    // Chest ROI + 4 quadrants (5-region Bae et al. ensemble)
     const tr = toDisplayRect(this.torsoRoi);
     ctx.strokeStyle = '#34d399';
     ctx.lineWidth = 2.5;
@@ -437,7 +512,7 @@ export class WebcamController {
       const rect = this.overlay.getBoundingClientRect();
       let nx = (ev.clientX - rect.left) / Math.max(1, rect.width);
       const ny = (ev.clientY - rect.top) / Math.max(1, rect.height);
-      if (this.mirror) nx = 1 - nx;
+      if (this.mirror && this.mode !== 'finger_ppg') nx = 1 - nx;
       return { x: Math.min(1, Math.max(0, nx)), y: Math.min(1, Math.max(0, ny)) };
     };
 
@@ -446,7 +521,10 @@ export class WebcamController {
     this.overlay.addEventListener('pointerdown', (ev) => {
       if (this.mode === 'finger_ppg') return;
       const pt = toRawNorm(ev);
-      if (this.mode === 'dual_rppg' && inRect(pt, this.faceRoi)) {
+      if (this.mode === 'thermal_only' && inRect(pt, this.thermalRoi)) {
+        this.dragTarget = 'thermal';
+        this.dragOffset = { dx: pt.x - this.thermalRoi.x, dy: pt.y - this.thermalRoi.y };
+      } else if (this.mode === 'dual_rppg' && inRect(pt, this.faceRoi)) {
         this.dragTarget = 'face';
         this.dragOffset = { dx: pt.x - this.faceRoi.x, dy: pt.y - this.faceRoi.y };
       } else if (inRect(pt, this.torsoRoi)) {
@@ -462,7 +540,12 @@ export class WebcamController {
     this.overlay.addEventListener('pointermove', (ev) => {
       if (!this.dragTarget) return;
       const pt = toRawNorm(ev);
-      const target = this.dragTarget === 'face' ? this.faceRoi : this.torsoRoi;
+      const target =
+        this.dragTarget === 'face'
+          ? this.faceRoi
+          : this.dragTarget === 'thermal'
+          ? this.thermalRoi
+          : this.torsoRoi;
       target.x = Math.min(0.98 - target.w, Math.max(0.02, pt.x - this.dragOffset.dx));
       target.y = Math.min(0.98 - target.h, Math.max(0.02, pt.y - this.dragOffset.dy));
       this.drawOverlay(null);

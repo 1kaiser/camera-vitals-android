@@ -5,6 +5,7 @@ package com.example.cameravitals.core
  * and respiratory rate (RR) estimation grounded in:
  * - Bae et al. (2022), Communications Medicine 2:40 (doi:10.1038/s43856-022-00102-x)
  * - Wang et al. (2017) POS facial rPPG & De Haan and Jeanne (2013) CHROM facial rPPG
+ * - Radiometric/UVC thermal nostril airflow respiration tracking (6-60 breaths/min)
  */
 object VitalsConstants {
     const val TARGET_SAMPLE_RATE_HZ: Double = 30.0
@@ -33,7 +34,8 @@ object VitalsConstants {
 enum class MeasurementMode(val id: String) {
     FINGER_PPG("finger_ppg"),
     DUAL_WEBCAM_RPPG_RR("dual_rppg"),
-    RESPIRATORY_ONLY("resp_only");
+    RESPIRATORY_ONLY("resp_only"),
+    THERMAL_ONLY("thermal_only");
 
     companion object {
         fun fromId(id: String): MeasurementMode =
@@ -83,13 +85,33 @@ data class RespRateEstimate(
     val regionWaveforms: Array<FloatArray>
 )
 
+data class ThermalRespRateEstimate(
+    val breathsPerMin: Double,
+    val snrDb: Double,
+    val confidenceSqi: Double,
+    val qualityLevel: SignalQualityLevel,
+    val effectiveFps: Double,
+    val roiMeanTempC: Double,
+    val roiSwingTempC: Double,
+    val minTempC: Double,
+    val maxTempC: Double,
+    val nucStepClamped: Boolean,
+    val usedZeroCrossingFallback: Boolean,
+    val status: VitalStatus,
+    val spectrumHz: FloatArray,
+    val spectrumPower: FloatArray,
+    val waveform: FloatArray
+)
+
 data class DualVitalsSnapshot(
     val mode: MeasurementMode,
     val elapsedSec: Double,
     val targetDurationSec: Double,
     val progress: Double,
     val heartRate: HeartRateEstimate?,
-    val respRate: RespRateEstimate?
+    val respRate: RespRateEstimate?,
+    val thermalRespRate: ThermalRespRateEstimate? = null,
+    val rrAgreementDeltaBrMin: Double? = null
 )
 
 internal fun qualityFromSqi(sqi: Double): SignalQualityLevel = when {

@@ -144,4 +144,44 @@ class VitalsCoreTest {
         assertTrue(rrEst.confidenceSqi < 0.3, "Static frame should have low SQI, got ${rrEst.confidenceSqi}")
         assertTrue(rrEst.status == VitalStatus.LOW_QUALITY)
     }
+
+    @Test
+    fun thermalRespRateRecoversBreathingAcrossFpaDriftAndNucStep() {
+        val thermal = ThermalRespRateEngine()
+        val trueRr = 18.0 // 0.30 Hz
+        val fHz = trueRr / 60.0
+        val rng = Random(99)
+
+        for (i in 0 until 500) {
+            val tMs = i * 40.0 // 25 Hz
+            val tSec = tMs / 1000.0
+            val fpaDrift = 0.04 * tSec
+            val nucJump = if (tSec >= 10.0) 3.5 else 0.0
+            val breathDelta = 0.6 * sin(2.0 * PI * fHz * tSec)
+            val refTemp = 31.2 + fpaDrift + nucJump + (rng.nextDouble() - 0.5) * 0.015
+            val roiTemp = 32.0 + fpaDrift + nucJump + breathDelta + (rng.nextDouble() - 0.5) * 0.015
+            thermal.addThermalSample(tMs, roiTemp, refTemp, minTempC = 22.0, maxTempC = 36.5)
+        }
+
+        val est = thermal.estimate(targetDurationSec = 20.0)
+        assertTrue(abs(est.breathsPerMin - trueRr) <= 0.5, "Expected ~$trueRr br/min, got ${est.breathsPerMin}")
+        assertTrue(est.confidenceSqi >= 0.65, "Expected thermal SQI >= 0.65, got ${est.confidenceSqi}")
+        assertTrue(est.roiSwingTempC >= 0.4, "Expected thermal swing >= 0.4 C, got ${est.roiSwingTempC}")
+        assertTrue(est.nucStepClamped, "Expected NUC shutter step flag to trigger")
+    }
+
+    @Test
+    fun thermalRespRateGatesFlatTemperatureNoise() {
+        val thermal = ThermalRespRateEngine()
+        val rng = Random(11)
+        for (i in 0 until 350) {
+            val tMs = i * 40.0
+            val roiTemp = 28.0 + (rng.nextDouble() - 0.5) * 0.002
+            val refTemp = 27.5 + (rng.nextDouble() - 0.5) * 0.002
+            thermal.addThermalSample(tMs, roiTemp, refTemp)
+        }
+        val est = thermal.estimate(targetDurationSec = 14.0)
+        assertTrue(est.confidenceSqi < 0.3, "Expected low SQI on flat thermal noise, got ${est.confidenceSqi}")
+        assertTrue(est.status == VitalStatus.LOW_QUALITY)
+    }
 }

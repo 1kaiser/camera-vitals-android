@@ -12,7 +12,9 @@ data class TracePoint(
     val hrBpm: Double?,
     val hrSqi: Double?,
     val rrBrMin: Double?,
-    val rrSqi: Double?
+    val rrSqi: Double?,
+    val thermalRrBrMin: Double? = null,
+    val thermalSqi: Double? = null
 )
 
 object SessionCsvExporter {
@@ -27,12 +29,15 @@ object SessionCsvExporter {
         sb.appendLine(
             "# mode=${snapshot.mode.id},elapsedSec=${snapshot.elapsedSec}," +
                 "hr_bpm=${snapshot.heartRate?.bpm ?: ""},hr_sqi=${snapshot.heartRate?.confidenceSqi ?: ""}," +
-                "rr_br_min=${snapshot.respRate?.breathsPerMin ?: ""},rr_sqi=${snapshot.respRate?.confidenceSqi ?: ""}"
+                "rr_br_min=${snapshot.respRate?.breathsPerMin ?: ""},rr_sqi=${snapshot.respRate?.confidenceSqi ?: ""}," +
+                "thermal_rr_br_min=${snapshot.thermalRespRate?.breathsPerMin ?: ""}," +
+                "thermal_sqi=${snapshot.thermalRespRate?.confidenceSqi ?: ""}"
         )
-        sb.appendLine("elapsed_ms,hr_bpm,hr_sqi,rr_br_min,rr_sqi")
+        sb.appendLine("elapsed_ms,hr_bpm,hr_sqi,rr_br_min,rr_sqi,thermal_rr_br_min,thermal_sqi")
         for (p in trace) {
             sb.appendLine(
-                "${p.elapsedMs},${p.hrBpm ?: ""},${p.hrSqi ?: ""},${p.rrBrMin ?: ""},${p.rrSqi ?: ""}"
+                "${p.elapsedMs},${p.hrBpm ?: ""},${p.hrSqi ?: ""},${p.rrBrMin ?: ""},${p.rrSqi ?: ""}," +
+                    "${p.thermalRrBrMin ?: ""},${p.thermalSqi ?: ""}"
             )
         }
         outFile.writeText(sb.toString())

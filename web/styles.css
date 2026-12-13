@@ -127,10 +127,15 @@ body {
     padding: 10px;
   }
   .stage-frame {
-    max-height: 210px;
+    max-height: 185px;
     width: auto;
     max-width: 100%;
     margin: 0 auto;
+  }
+  .thermal-bar {
+    padding: 5px 8px;
+    margin-bottom: 6px;
+    gap: 5px;
   }
   .kpi-value {
     font-size: 1.85rem;
@@ -193,6 +198,57 @@ body {
   font-size: 0.82rem;
   max-width: 220px;
 }
+
+.cam-select-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.thermal-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.thermal-label {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--accent-warn);
+}
+
+.select-small {
+  padding: 4px 8px;
+  font-size: 0.76rem;
+  max-width: 175px;
+}
+
+.stage-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+
+.stage-grid.dual-stage {
+  grid-template-columns: 1fr 1fr;
+}
+
+.btn-small.active-rec {
+  background: #dc2626;
+  color: #ffffff;
+  border-color: #dc2626;
+}
+
+.kpi-thermal .kpi-value { color: var(--accent-warn); }
+.kpi-delta .kpi-value { color: var(--accent-info); }
+.dot-thermal { background: var(--accent-warn); }
 
 .stage-frame {
   position: relative;

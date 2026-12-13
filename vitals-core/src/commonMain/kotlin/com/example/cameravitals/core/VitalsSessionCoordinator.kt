@@ -1,10 +1,12 @@
 package com.example.cameravitals.core
 
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToLong
 
 /**
  * Unified measurement coordinator shared by Android (:app) and the Browser PWA (wasmJs / js).
+ * Supports simultaneous RGB (Finger PPG / Facial rPPG / Chest Eulerian RR) and Thermal RR.
  */
 class VitalsSessionCoordinator(
     mode: MeasurementMode = MeasurementMode.DUAL_WEBCAM_RPPG_RR,
@@ -18,10 +20,13 @@ class VitalsSessionCoordinator(
     val ppgEngine = PpgHeartRateEngine()
     val rppgEngine = RppgHeartRateEngine()
     val rrEngine = EulerianRespRateEngine(width = torsoWidth, height = torsoHeight)
+    val thermalRrEngine = ThermalRespRateEngine()
 
     private var cachedHr: HeartRateEstimate? = null
     private var cachedRr: RespRateEstimate? = null
+    private var cachedThermalRr: ThermalRespRateEstimate? = null
     private var frameIndex = 0
+    private var thermalFrameIndex = 0
 
     fun setMode(newMode: MeasurementMode) {
         if (mode != newMode) {
@@ -34,9 +39,12 @@ class VitalsSessionCoordinator(
         ppgEngine.reset()
         rppgEngine.reset()
         rrEngine.reset()
+        thermalRrEngine.reset()
         cachedHr = null
         cachedRr = null
+        cachedThermalRr = null
         frameIndex = 0
+        thermalFrameIndex = 0
     }
 
     fun pushFingerPpgRois(
@@ -77,25 +85,61 @@ class VitalsSessionCoordinator(
         }
     }
 
+    fun pushThermalSample(
+        timestampMs: Double,
+        roiMeanTempC: Double,
+        refMeanTempC: Double = Double.NaN,
+        minTempC: Double = roiMeanTempC,
+        maxTempC: Double = roiMeanTempC
+    ) {
+        thermalRrEngine.addThermalSample(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC)
+        thermalFrameIndex++
+        if (thermalFrameIndex % 5 == 0 || thermalRrEngine.elapsedSeconds() < 1.0) {
+            cachedThermalRr = thermalRrEngine.estimate(targetDurationSec)
+        }
+    }
+
     fun snapshot(forceRecompute: Boolean = false): DualVitalsSnapshot {
         val hr = when (mode) {
             MeasurementMode.FINGER_PPG ->
                 if (forceRecompute || cachedHr == null) ppgEngine.estimate(targetDurationSec).also { cachedHr = it } else cachedHr
             MeasurementMode.DUAL_WEBCAM_RPPG_RR ->
                 if (forceRecompute || cachedHr == null) rppgEngine.estimate(targetDurationSec).also { cachedHr = it } else cachedHr
-            MeasurementMode.RESPIRATORY_ONLY -> null
+            MeasurementMode.RESPIRATORY_ONLY, MeasurementMode.THERMAL_ONLY -> null
         }
 
         val rr = when (mode) {
-            MeasurementMode.FINGER_PPG -> null
+            MeasurementMode.FINGER_PPG, MeasurementMode.THERMAL_ONLY -> null
             MeasurementMode.DUAL_WEBCAM_RPPG_RR, MeasurementMode.RESPIRATORY_ONLY ->
                 if (forceRecompute || cachedRr == null) rrEngine.estimate(targetDurationSec).also { cachedRr = it } else cachedRr
         }
 
+        val thermalRr = if (mode == MeasurementMode.THERMAL_ONLY || thermalRrEngine.hasSamples()) {
+            if (forceRecompute || cachedThermalRr == null) {
+                thermalRrEngine.estimate(targetDurationSec).also { cachedThermalRr = it }
+            } else {
+                cachedThermalRr
+            }
+        } else {
+            null
+        }
+
+        val agreementDelta = if (
+            rr != null && thermalRr != null &&
+            rr.breathsPerMin > 0.0 && thermalRr.breathsPerMin > 0.0
+        ) {
+            abs(rr.breathsPerMin - thermalRr.breathsPerMin)
+        } else {
+            null
+        }
+
         val elapsed = when (mode) {
             MeasurementMode.FINGER_PPG -> ppgEngine.elapsedSeconds()
-            MeasurementMode.DUAL_WEBCAM_RPPG_RR -> max(rppgEngine.elapsedSeconds(), rrEngine.elapsedSeconds())
-            MeasurementMode.RESPIRATORY_ONLY -> rrEngine.elapsedSeconds()
+            MeasurementMode.DUAL_WEBCAM_RPPG_RR ->
+                max(max(rppgEngine.elapsedSeconds(), rrEngine.elapsedSeconds()), thermalRrEngine.elapsedSeconds())
+            MeasurementMode.RESPIRATORY_ONLY ->
+                max(rrEngine.elapsedSeconds(), thermalRrEngine.elapsedSeconds())
+            MeasurementMode.THERMAL_ONLY -> thermalRrEngine.elapsedSeconds()
         }
 
         val dur = max(1.0, targetDurationSec)
@@ -106,7 +150,9 @@ class VitalsSessionCoordinator(
             targetDurationSec = targetDurationSec,
             progress = progress,
             heartRate = hr,
-            respRate = rr
+            respRate = rr,
+            thermalRespRate = thermalRr,
+            rrAgreementDeltaBrMin = agreementDelta
         )
     }
 
@@ -122,6 +168,11 @@ class VitalsSessionCoordinator(
         appendHrJson(sb, snap.heartRate)
         sb.append(",\"respRate\":")
         appendRrJson(sb, snap.respRate)
+        sb.append(",\"thermalRespRate\":")
+        appendThermalRrJson(sb, snap.thermalRespRate)
+        sb.append(",\"rrAgreementDeltaBrMin\":")
+        val delta = snap.rrAgreementDeltaBrMin
+        if (delta == null) sb.append("null") else sb.append(fmt2(delta))
         sb.append('}')
         return sb.toString()
     }
@@ -163,6 +214,30 @@ class VitalsSessionCoordinator(
         sb.append("\"spectrumHz\":"); appendFloatArray(sb, rr.spectrumHz); sb.append(',')
         sb.append("\"spectrumPower\":"); appendFloatArray(sb, rr.spectrumPower); sb.append(',')
         sb.append("\"waveform\":"); appendFloatArray(sb, rr.regionWaveforms.firstOrNull() ?: FloatArray(0))
+        sb.append('}')
+    }
+
+    private fun appendThermalRrJson(sb: StringBuilder, trr: ThermalRespRateEstimate?) {
+        if (trr == null) {
+            sb.append("null")
+            return
+        }
+        sb.append('{')
+        sb.append("\"breathsPerMin\":").append(fmt2(trr.breathsPerMin)).append(',')
+        sb.append("\"snrDb\":").append(fmt2(trr.snrDb)).append(',')
+        sb.append("\"confidenceSqi\":").append(fmt3(trr.confidenceSqi)).append(',')
+        sb.append("\"qualityLevel\":\"").append(trr.qualityLevel.name).append("\",")
+        sb.append("\"effectiveFps\":").append(fmt2(trr.effectiveFps)).append(',')
+        sb.append("\"roiMeanTempC\":").append(fmt2(trr.roiMeanTempC)).append(',')
+        sb.append("\"roiSwingTempC\":").append(fmt3(trr.roiSwingTempC)).append(',')
+        sb.append("\"minTempC\":").append(fmt2(trr.minTempC)).append(',')
+        sb.append("\"maxTempC\":").append(fmt2(trr.maxTempC)).append(',')
+        sb.append("\"nucStepClamped\":").append(trr.nucStepClamped).append(',')
+        sb.append("\"usedZeroCrossingFallback\":").append(trr.usedZeroCrossingFallback).append(',')
+        sb.append("\"status\":\"").append(trr.status.name).append("\",")
+        sb.append("\"spectrumHz\":"); appendFloatArray(sb, trr.spectrumHz); sb.append(',')
+        sb.append("\"spectrumPower\":"); appendFloatArray(sb, trr.spectrumPower); sb.append(',')
+        sb.append("\"waveform\":"); appendFloatArray(sb, trr.waveform)
         sb.append('}')
     }
 

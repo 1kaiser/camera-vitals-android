@@ -23,14 +23,16 @@ private val ChartBorder = Color(0xFF24344F)
 private val GridLine = Color(0x2894A3B8)
 val HrRose = Color(0xFFFB7185)
 val RrEmerald = Color(0xFF34D399)
+val ThermalAmber = Color(0xFFFBBF24)
 val FaceCyan = Color(0xFF38BDF8)
 
 @Composable
 fun VitalsWaveformCanvas(
     hrWave: FloatArray,
     rrWave: FloatArray,
+    thermalWave: FloatArray = FloatArray(0),
     modifier: Modifier = Modifier,
-    height: Dp = 118.dp
+    height: Dp = 128.dp
 ) {
     Canvas(
         modifier = modifier
@@ -57,17 +59,27 @@ fun VitalsWaveformCanvas(
             drawPath(
                 path = path,
                 color = color,
-                style = Stroke(width = 3.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                style = Stroke(width = 3.0f, cap = StrokeCap.Round, join = StrokeJoin.Round)
             )
         }
 
-        if (hrWave.size > 1 && rrWave.size > 1) {
-            drawSignal(hrWave, HrRose, h * 0.30f, h * 0.09f)
-            drawSignal(rrWave, RrEmerald, h * 0.74f, h * 0.09f)
-        } else if (hrWave.size > 1) {
-            drawSignal(hrWave, HrRose, h * 0.50f, h * 0.14f)
-        } else if (rrWave.size > 1) {
-            drawSignal(rrWave, RrEmerald, h * 0.50f, h * 0.14f)
+        val active = buildList {
+            if (hrWave.size > 1) add(hrWave to HrRose)
+            if (rrWave.size > 1) add(rrWave to RrEmerald)
+            if (thermalWave.size > 1) add(thermalWave to ThermalAmber)
+        }
+
+        when (active.size) {
+            1 -> drawSignal(active[0].first, active[0].second, h * 0.50f, h * 0.14f)
+            2 -> {
+                drawSignal(active[0].first, active[0].second, h * 0.28f, h * 0.085f)
+                drawSignal(active[1].first, active[1].second, h * 0.72f, h * 0.085f)
+            }
+            3 -> {
+                drawSignal(active[0].first, active[0].second, h * 0.20f, h * 0.06f)
+                drawSignal(active[1].first, active[1].second, h * 0.50f, h * 0.06f)
+                drawSignal(active[2].first, active[2].second, h * 0.80f, h * 0.06f)
+            }
         }
     }
 }
@@ -78,6 +90,8 @@ fun VitalsSpectrumCanvas(
     hrPower: FloatArray,
     rrHz: FloatArray,
     rrPower: FloatArray,
+    thermalHz: FloatArray = FloatArray(0),
+    thermalPower: FloatArray = FloatArray(0),
     modifier: Modifier = Modifier,
     height: Dp = 96.dp
 ) {
@@ -112,5 +126,6 @@ fun VitalsSpectrumCanvas(
 
         drawCurve(hrHz, hrPower, HrRose, 0.667f, 3.5f)
         drawCurve(rrHz, rrPower, RrEmerald, 0.1f, 1.0f)
+        drawCurve(thermalHz, thermalPower, ThermalAmber, 0.1f, 1.0f)
     }
 }

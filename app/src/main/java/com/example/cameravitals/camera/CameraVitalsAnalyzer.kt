@@ -147,6 +147,8 @@ class CameraVitalsAnalyzer(
                         )
                     )
                 }
+
+                MeasurementMode.THERMAL_ONLY -> Unit
             }
         } finally {
             image.close()

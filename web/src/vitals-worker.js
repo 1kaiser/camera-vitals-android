@@ -90,6 +90,14 @@ self.onmessage = async (ev) => {
         const u8 = new Uint8Array(msg.torsoLuma);
         api.pushTorsoLumaLatin1(msg.timestampMs, uint8ToLatin1(u8));
       }
+    } else if (msg.type === 'thermal_sample') {
+      api.pushThermalTempSample(
+        msg.timestampMs,
+        msg.roiMeanTempC,
+        msg.refMeanTempC ?? Number.NaN,
+        msg.minTempC ?? msg.roiMeanTempC,
+        msg.maxTempC ?? msg.roiMeanTempC
+      );
     }
 
     const jsonStr = api.getVitalsSnapshotJson(Boolean(msg.forceRecompute));

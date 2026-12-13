@@ -12,6 +12,7 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -33,10 +34,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FiberManualRecord
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Thermostat
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -45,7 +50,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
@@ -65,8 +69,10 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as ComposeSize
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -104,7 +110,6 @@ fun VitalsScreen(
             val isTablet = maxWidth >= 600.dp
 
             Column(modifier = Modifier.fillMaxSize()) {
-                // Compact Top Bar + Wellness Banner
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -115,7 +120,7 @@ fun VitalsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Camera Vitals",
+                            text = "Camera Vitals + Thermal",
                             color = Color.White,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
@@ -129,7 +134,10 @@ fun VitalsScreen(
                         )
                     }
                     state.snapshot?.let { snap ->
-                        val fps = snap.heartRate?.effectiveFps ?: snap.respRate?.effectiveFps ?: 0.0
+                        val fps = snap.heartRate?.effectiveFps
+                            ?: snap.respRate?.effectiveFps
+                            ?: snap.thermalRespRate?.effectiveFps
+                            ?: 0.0
                         Text(
                             text = "${"%.1f".format(fps)} FPS • ${"%.1f".format(snap.elapsedSec)}/${snap.targetDurationSec.toInt()}s",
                             color = FaceCyan,
@@ -139,7 +147,7 @@ fun VitalsScreen(
                     }
                 }
 
-                if (!hasCameraPermission) {
+                if (!hasCameraPermission && state.mode != MeasurementMode.THERMAL_ONLY) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -157,18 +165,20 @@ fun VitalsScreen(
                             ) {
                                 Text("Camera Permission Needed", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
                                 Text(
-                                    "Camera Vitals computes finger PPG, facial rPPG, and chest breathing motion locally without uploading video.",
+                                    "Camera Vitals computes finger PPG, facial rPPG, chest motion, and USB thermal airflow locally without uploading video.",
                                     color = MutedText,
                                     fontSize = 13.sp
                                 )
-                                Button(onClick = onRequestPermission) {
+                                Button(
+                                    onClick = onRequestPermission,
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0284C7), contentColor = Color.White)
+                                ) {
                                     Text("Grant Camera Access")
                                 }
                             }
                         }
                     }
                 } else if (isTablet) {
-                    // Two-pane Adaptive Tablet / Foldable / Landscape Dashboard
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
@@ -193,7 +203,6 @@ fun VitalsScreen(
                         )
                     }
                 } else {
-                    // Compact Single-Column Phone Layout
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -226,6 +235,8 @@ private fun CameraPane(
     compact: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val thermalLive = state.thermalSnapshot.previewBitmap != null
+
     Card(
         modifier = modifier,
         colors = CardDefaults.cardColors(containerColor = CardBg),
@@ -237,7 +248,7 @@ private fun CameraPane(
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Mode Chips + Lens & Torch Controls
+            // Row 1: Measurement Mode Chips
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -248,47 +259,174 @@ private fun CameraPane(
                 ModeChip("Finger PPG", MeasurementMode.FINGER_PPG, state.mode, viewModel::selectMode)
                 ModeChip("Dual HR+RR", MeasurementMode.DUAL_WEBCAM_RPPG_RR, state.mode, viewModel::selectMode)
                 ModeChip("Chest RR", MeasurementMode.RESPIRATORY_ONLY, state.mode, viewModel::selectMode)
+                ModeChip("Thermal RR", MeasurementMode.THERMAL_ONLY, state.mode, viewModel::selectMode)
+            }
 
-                IconButton(onClick = viewModel::toggleCameraLens) {
-                    Icon(Icons.Default.Cameraswitch, contentDescription = "Switch camera", tint = FaceCyan)
+            // Row 2: Explicit Front/Back Camera Facing + USB Thermal + Orientation + Raw Save
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (state.mode != MeasurementMode.THERMAL_ONLY) {
+                    FilterChip(
+                        selected = state.useFrontCamera,
+                        enabled = state.mode != MeasurementMode.FINGER_PPG,
+                        onClick = { viewModel.setCameraFacing(true) },
+                        label = { Text("Front Cam", fontSize = 11.sp) }
+                    )
+                    FilterChip(
+                        selected = !state.useFrontCamera,
+                        onClick = { viewModel.setCameraFacing(false) },
+                        label = { Text("Back Cam", fontSize = 11.sp) }
+                    )
                 }
-                if (!state.useFrontCamera && state.hasBackFlash) {
+
+                if (!state.useFrontCamera && state.hasBackFlash && state.mode != MeasurementMode.THERMAL_ONLY) {
                     IconButton(onClick = viewModel::toggleTorch) {
                         Icon(
                             if (state.torchEnabled) Icons.Default.FlashOn else Icons.Default.FlashOff,
                             contentDescription = "Toggle flash",
-                            tint = if (state.torchEnabled) Color(0xFFFBBF24) else MutedText
+                            tint = if (state.torchEnabled) ThermalAmber else MutedText
                         )
                     }
                 }
+
+                FilterChip(
+                    selected = state.thermalSnapshot.isStreaming,
+                    onClick = viewModel::connectOrDisconnectThermal,
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Thermostat,
+                            contentDescription = null,
+                            tint = if (state.thermalSnapshot.isStreaming) ThermalAmber else MutedText
+                        )
+                    },
+                    label = {
+                        Text(
+                            if (state.thermalSnapshot.isStreaming) {
+                                "${"%.1f".format(state.thermalSnapshot.centerTempC)}°C"
+                            } else {
+                                "USB Thermal"
+                            },
+                            fontSize = 11.sp
+                        )
+                    }
+                )
+
+                if (state.thermalSnapshot.isStreaming) {
+                    IconButton(onClick = viewModel::rotateThermal90) {
+                        Icon(Icons.AutoMirrored.Filled.RotateRight, contentDescription = "Rotate thermal 90°", tint = ThermalAmber)
+                    }
+                    IconButton(onClick = viewModel::toggleThermalMirror) {
+                        Icon(
+                            Icons.Default.Flip,
+                            contentDescription = "Flip thermal",
+                            tint = if (state.thermalMirrorH) FaceCyan else MutedText
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = viewModel::toggleThermalRecording,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = if (state.thermalRecording.isRecording) Color(0xFFDC2626) else Color(0xFF1E293B),
+                        contentColor = Color.White
+                    )
+                ) {
+                    Icon(
+                        if (state.thermalRecording.isRecording) Icons.Default.Stop else Icons.Default.FiberManualRecord,
+                        contentDescription = null,
+                        tint = if (state.thermalRecording.isRecording) Color.White else HrRose
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        if (state.thermalRecording.isRecording) {
+                            "REC ${state.thermalRecording.framesSaved}"
+                        } else {
+                            "Save .raw"
+                        },
+                        fontSize = 11.sp
+                    )
+                }
             }
 
-            // CameraX Stage + Interactive ROI Overlay
+            // CameraX + Live USB Thermal Stage
+            val stageHeightMod = if (compact) Modifier.height(210.dp) else Modifier.aspectRatio(4f / 3f)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .then(if (compact) Modifier.height(210.dp) else Modifier.aspectRatio(4f / 3f))
+                    .then(stageHeightMod)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFF060A13))
                     .border(1.dp, CardBorder, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .aspectRatio(4f / 3f)
-                        .fillMaxSize()
-                ) {
-                    CameraPreviewAndAnalyzer(
-                        useFrontCamera = state.useFrontCamera,
-                        torchEnabled = state.torchEnabled,
-                        state = state,
-                        viewModel = viewModel
-                    )
-                    RoiOverlayCanvas(
-                        state = state,
-                        onDragFace = viewModel::updateFaceRoiCenter,
-                        onDragTorso = viewModel::updateTorsoRoiCenter
-                    )
+                when {
+                    state.mode == MeasurementMode.THERMAL_ONLY -> {
+                        ThermalStageView(
+                            state = state,
+                            onDragThermal = viewModel::updateThermalRoiCenter,
+                            onConnectClick = viewModel::connectOrDisconnectThermal,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    thermalLive -> {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(modifier = Modifier.aspectRatio(4f / 3f).fillMaxSize()) {
+                                    CameraPreviewAndAnalyzer(
+                                        useFrontCamera = state.useFrontCamera,
+                                        torchEnabled = state.torchEnabled,
+                                        state = state,
+                                        viewModel = viewModel
+                                    )
+                                    RoiOverlayCanvas(
+                                        state = state,
+                                        onDragFace = viewModel::updateFaceRoiCenter,
+                                        onDragTorso = viewModel::updateTorsoRoiCenter
+                                    )
+                                }
+                            }
+                            ThermalStageView(
+                                state = state,
+                                onDragThermal = viewModel::updateThermalRoiCenter,
+                                onConnectClick = viewModel::connectOrDisconnectThermal,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                            )
+                        }
+                    }
+                    else -> {
+                        Box(
+                            modifier = Modifier
+                                .aspectRatio(4f / 3f)
+                                .fillMaxSize()
+                        ) {
+                            CameraPreviewAndAnalyzer(
+                                useFrontCamera = state.useFrontCamera,
+                                torchEnabled = state.torchEnabled,
+                                state = state,
+                                viewModel = viewModel
+                            )
+                            RoiOverlayCanvas(
+                                state = state,
+                                onDragFace = viewModel::updateFaceRoiCenter,
+                                onDragTorso = viewModel::updateTorsoRoiCenter
+                            )
+                        }
+                    }
                 }
             }
 
@@ -341,6 +479,77 @@ private fun CameraPane(
 }
 
 @Composable
+private fun ThermalStageView(
+    state: VitalsUiState,
+    onDragThermal: (Float, Float) -> Unit,
+    onConnectClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bmp = state.thermalSnapshot.previewBitmap
+    if (bmp == null) {
+        Column(
+            modifier = modifier.padding(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text("USB-C Thermal Camera", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(state.thermalSnapshot.statusText, color = MutedText, fontSize = 11.sp)
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onConnectClick) {
+                Text("Scan USB Thermal", color = ThermalAmber, fontSize = 12.sp)
+            }
+        }
+        return
+    }
+
+    val aspect = bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat()
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .aspectRatio(aspect)
+                .fillMaxSize()
+        ) {
+            Image(
+                bitmap = bmp.asImageBitmap(),
+                contentDescription = "Live USB Thermal Preview",
+                contentScale = ContentScale.FillBounds,
+                modifier = Modifier.fillMaxSize()
+            )
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            val h = size.height.toFloat().coerceAtLeast(1f)
+                            onDragThermal(dragAmount.x / w, dragAmount.y / h)
+                        }
+                    }
+            ) {
+                val r = state.thermalRoi
+                drawRect(
+                    color = ThermalAmber,
+                    topLeft = Offset(r.x * size.width, r.y * size.height),
+                    size = ComposeSize(r.w * size.width, r.h * size.height),
+                    style = Stroke(width = 4f)
+                )
+            }
+        }
+        Text(
+            text = "${"%.1f".format(state.thermalSnapshot.minTempC)}..${"%.1f".format(state.thermalSnapshot.maxTempC)}°C (${state.thermalRotDeg}°)",
+            color = Color.White,
+            fontSize = 10.sp,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .background(Color(0xB30B1220), RoundedCornerShape(6.dp))
+                .padding(horizontal = 6.dp, vertical = 2.dp)
+        )
+    }
+}
+
+@Composable
 private fun ModeChip(
     label: String,
     mode: MeasurementMode,
@@ -362,7 +571,6 @@ private fun RoiOverlayCanvas(
 ) {
     val latestMode by rememberUpdatedState(state.mode)
     val latestFace by rememberUpdatedState(state.faceRoi)
-    val latestTorso by rememberUpdatedState(state.torsoRoi)
 
     Canvas(
         modifier = Modifier
@@ -418,7 +626,6 @@ private fun RoiOverlayCanvas(
             size = ComposeSize(tw, th),
             style = Stroke(width = 4f)
         )
-        // 4-quadrant dashed subdivision lines
         val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 6f))
         drawLine(RrEmerald.copy(alpha = 0.55f), Offset(tx + tw * 0.5f, ty), Offset(tx + tw * 0.5f, ty + th), strokeWidth = 2f, pathEffect = dash)
         drawLine(RrEmerald.copy(alpha = 0.55f), Offset(tx, ty + th * 0.5f), Offset(tx + tw, ty + th * 0.5f), strokeWidth = 2f, pathEffect = dash)
@@ -496,7 +703,6 @@ private fun CameraPreviewAndAnalyzer(
         if (cam.cameraInfo.hasFlashUnit()) {
             cam.cameraControl.enableTorch(torchEnabled)
         }
-        // Best-effort Camera2 AE/AWB lock when finger PPG or dual measurement is actively running
         try {
             val c2 = Camera2CameraControl.from(cam.cameraControl)
             val lock = state.isMeasuring && state.mode == MeasurementMode.FINGER_PPG
@@ -525,9 +731,12 @@ private fun MetricsPane(
     val snap = state.snapshot
     val hr = snap?.heartRate
     val rr = snap?.respRate
+    val thermalRr = snap?.thermalRespRate
+    val showThermalCard = state.thermalSnapshot.isStreaming ||
+        state.mode == MeasurementMode.THERMAL_ONLY ||
+        thermalRr != null
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        // KPI Cards Row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -542,7 +751,7 @@ private fun MetricsPane(
                 modifier = Modifier.weight(1f)
             )
             KpiMetricCard(
-                title = "Respiratory Rate",
+                title = if (state.useFrontCamera) "Front RGB RR" else "Back RGB RR",
                 value = if (rr != null && rr.breathsPerMin > 0.0) "${"%.1f".format(rr.breathsPerMin)}" else "--",
                 unit = "br/min",
                 accent = RrEmerald,
@@ -552,7 +761,46 @@ private fun MetricsPane(
             )
         }
 
-        // Filtered Waveforms Card
+        if (showThermalCard) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                KpiMetricCard(
+                    title = "Thermal Airflow RR",
+                    value = if (thermalRr != null && thermalRr.breathsPerMin > 0.0) {
+                        "${"%.1f".format(thermalRr.breathsPerMin)}"
+                    } else "--",
+                    unit = "br/min",
+                    accent = ThermalAmber,
+                    quality = thermalRr?.qualityLevel,
+                    subtitle = if (thermalRr != null) {
+                        "ΔT ${"%.2f".format(thermalRr.roiSwingTempC)}°C • SQI ${(thermalRr.confidenceSqi * 100).toInt()}%"
+                    } else state.thermalSnapshot.statusText,
+                    modifier = Modifier.weight(1f)
+                )
+                KpiMetricCard(
+                    title = "RGB vs Thermal Δ",
+                    value = snap?.rrAgreementDeltaBrMin?.let { "${"%.1f".format(it)}" } ?: "--",
+                    unit = "br/min",
+                    accent = FaceCyan,
+                    quality = snap?.rrAgreementDeltaBrMin?.let { d ->
+                        when {
+                            d <= 1.5 -> SignalQualityLevel.GOOD
+                            d <= 3.0 -> SignalQualityLevel.FAIR
+                            else -> SignalQualityLevel.POOR
+                        }
+                    },
+                    subtitle = if (state.thermalRecording.isRecording) {
+                        "REC ${state.thermalRecording.framesSaved} raw frames"
+                    } else {
+                        "ROI ${"%.1f".format(thermalRr?.roiMeanTempC ?: state.thermalSnapshot.centerTempC)}°C"
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
         Card(
             colors = CardDefaults.cardColors(containerColor = CardBg),
             shape = RoundedCornerShape(14.dp)
@@ -562,33 +810,34 @@ private fun MetricsPane(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Filtered Waveforms", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    Text("${"%.2f".format(state.computeMs)} ms/frame", color = MutedText, fontSize = 11.sp)
+                    Text("Filtered Waveforms (HR / RGB RR / Thermal)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("${"%.2f".format(state.computeMs)} ms/f", color = MutedText, fontSize = 11.sp)
                 }
                 VitalsWaveformCanvas(
                     hrWave = hr?.waveform ?: FloatArray(0),
-                    rrWave = rr?.regionWaveforms?.firstOrNull() ?: FloatArray(0)
+                    rrWave = rr?.regionWaveforms?.firstOrNull() ?: FloatArray(0),
+                    thermalWave = thermalRr?.waveform ?: FloatArray(0)
                 )
             }
         }
 
-        // FFT Power Spectra Card
         Card(
             colors = CardDefaults.cardColors(containerColor = CardBg),
             shape = RoundedCornerShape(14.dp)
         ) {
             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("FFT Power Spectra (HR & RR)", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("FFT Power Spectra (HR, RGB RR & Thermal RR)", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 VitalsSpectrumCanvas(
                     hrHz = hr?.spectrumHz ?: FloatArray(0),
                     hrPower = hr?.spectrumPower ?: FloatArray(0),
                     rrHz = rr?.spectrumHz ?: FloatArray(0),
-                    rrPower = rr?.spectrumPower ?: FloatArray(0)
+                    rrPower = rr?.spectrumPower ?: FloatArray(0),
+                    thermalHz = thermalRr?.spectrumHz ?: FloatArray(0),
+                    thermalPower = thermalRr?.spectrumPower ?: FloatArray(0)
                 )
             }
         }
 
-        // History + CSV Export Card
         Card(
             colors = CardDefaults.cardColors(containerColor = CardBg),
             shape = RoundedCornerShape(14.dp)
@@ -615,10 +864,13 @@ private fun MetricsPane(
                     Text("No completed 30s captures yet.", color = MutedText, fontSize = 12.sp)
                 } else {
                     state.history.take(4).forEach { r ->
-                        val hrStr = r.hrBpm?.let { "HR ${"%.1f".format(it)}" } ?: ""
-                        val rrStr = r.rrBrMin?.let { "RR ${"%.1f".format(it)}" } ?: ""
+                        val parts = buildList {
+                            r.hrBpm?.let { add("HR ${"%.1f".format(it)}") }
+                            r.rrBrMin?.let { add("RGB ${"%.1f".format(it)}") }
+                            r.thermalRrBrMin?.let { add("Thm ${"%.1f".format(it)}") }
+                        }.joinToString(" • ")
                         Text(
-                            text = "${r.mode.id}: $hrStr ${if (hrStr.isNotEmpty() && rrStr.isNotEmpty()) "• " else ""}$rrStr",
+                            text = "${r.mode.id}: $parts",
                             color = Color.White,
                             fontSize = 12.sp
                         )
@@ -641,7 +893,7 @@ private fun KpiMetricCard(
 ) {
     val badgeColor = when (quality) {
         SignalQualityLevel.GOOD -> RrEmerald
-        SignalQualityLevel.FAIR -> Color(0xFFFBBF24)
+        SignalQualityLevel.FAIR -> ThermalAmber
         SignalQualityLevel.POOR -> HrRose
         null -> MutedText
     }
@@ -656,15 +908,15 @@ private fun KpiMetricCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(title, color = MutedText, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                Text(title, color = MutedText, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(quality?.name ?: "IDLE", color = badgeColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
             Row(verticalAlignment = Alignment.Bottom) {
-                Text(value, color = accent, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold)
+                Text(value, color = accent, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
                 Spacer(Modifier.width(4.dp))
-                Text(unit, color = MutedText, fontSize = 12.sp, modifier = Modifier.padding(bottom = 5.dp))
+                Text(unit, color = MutedText, fontSize = 11.sp, modifier = Modifier.padding(bottom = 5.dp))
             }
-            Text(subtitle, color = MutedText, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(subtitle, color = MutedText, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

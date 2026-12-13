@@ -1,12 +1,20 @@
-import { WebcamController, TORSO_PATCH_W, TORSO_PATCH_H } from './webcam-controller.js';
+import {
+  WebcamController,
+  TORSO_PATCH_W,
+  TORSO_PATCH_H,
+  THERMAL_CAPTURE_W,
+  THERMAL_CAPTURE_H,
+} from './webcam-controller.js';
 import {
   saveSessionRecord,
   listSessionRecords,
   downloadTextFile,
   exportSnapshotCsv,
+  exportThermalFramesBundle,
 } from './storage-export.js';
 
 const TARGET_DURATION_SEC = 30.0;
+const MAX_THERMAL_FRAMES = 900;
 
 const els = {
   backendBadge: document.getElementById('backendBadge'),
@@ -14,6 +22,16 @@ const els = {
   installBtn: document.getElementById('installBtn'),
   modeTabs: Array.from(document.querySelectorAll('.tab-btn')),
   cameraSelect: document.getElementById('cameraSelect'),
+  mirrorBtn: document.getElementById('mirrorBtn'),
+  thermalSelect: document.getElementById('thermalSelect'),
+  thermalConnectBtn: document.getElementById('thermalConnectBtn'),
+  thermalRecBtn: document.getElementById('thermalRecBtn'),
+  thermalExportBtn: document.getElementById('thermalExportBtn'),
+  stageGrid: document.getElementById('stageGrid'),
+  thermalStageFrame: document.getElementById('thermalStageFrame'),
+  thermalVideo: document.getElementById('thermalVideo'),
+  thermalOverlay: document.getElementById('thermalOverlay'),
+  thermalPill: document.getElementById('thermalPill'),
   video: document.getElementById('cameraVideo'),
   overlay: document.getElementById('roiOverlay'),
   fpsPill: document.getElementById('fpsPill'),
@@ -29,6 +47,13 @@ const els = {
   rrValue: document.getElementById('rrValue'),
   rrQualityBadge: document.getElementById('rrQualityBadge'),
   rrMeta: document.getElementById('rrMeta'),
+  thermalKpiRow: document.getElementById('thermalKpiRow'),
+  thermalValue: document.getElementById('thermalValue'),
+  thermalQualityBadge: document.getElementById('thermalQualityBadge'),
+  thermalMeta: document.getElementById('thermalMeta'),
+  deltaValue: document.getElementById('deltaValue'),
+  deltaQualityBadge: document.getElementById('deltaQualityBadge'),
+  deltaMeta: document.getElementById('deltaMeta'),
   waveformCanvas: document.getElementById('waveformCanvas'),
   spectrumCanvas: document.getElementById('spectrumCanvas'),
   computeMeta: document.getElementById('computeMeta'),
@@ -47,12 +72,22 @@ let traceRows = [];
 let deferredInstallPrompt = null;
 let savedCurrentRun = false;
 
+let thermalStream = null;
+let thermalTimer = null;
+let thermalRecording = false;
+let recordedThermalFrames = [];
+let secondaryThermalRoi = { x: 0.36, y: 0.34, w: 0.28, h: 0.24 };
+
 const worker = new Worker('./src/vitals-worker.js', { type: 'module' });
 
 const cam = new WebcamController({
   videoEl: els.video,
   overlayCanvas: els.overlay,
   onFrameData: (payload) => {
+    if (payload.rawThermalFrame) {
+      maybeStoreThermalFrame(payload.timestampMs, payload.rawThermalFrame);
+      delete payload.rawThermalFrame;
+    }
     if (!isMeasuring || !workerReady || workerBusy) return;
     workerBusy = true;
     if (payload.torsoLuma) {
@@ -78,6 +113,8 @@ window.__VITALS_DEBUG__ = {
     isMeasuring,
     lastSnapshot,
     traceCount: traceRows.length,
+    thermalConnected: Boolean(thermalStream),
+    recordedThermalCount: recordedThermalFrames.length,
     capabilities: cam.capabilities,
   }),
 };
@@ -112,7 +149,6 @@ worker.postMessage({
   torsoHeight: TORSO_PATCH_H,
 });
 
-// Service Worker registration + Install PWA prompt
 if ('serviceWorker' in navigator) {
   navigator.serviceWorker
     .register('./sw.js', { scope: './' })
@@ -143,22 +179,25 @@ els.installBtn.addEventListener('click', async () => {
 async function refreshCameraList() {
   try {
     const devs = await cam.listCameras();
-    const prev = els.cameraSelect.value;
-    els.cameraSelect.innerHTML = '';
-    if (devs.length === 0) {
-      const opt = document.createElement('option');
-      opt.value = '';
-      opt.textContent = 'Default Camera';
-      els.cameraSelect.appendChild(opt);
-      return;
+    for (const sel of [els.cameraSelect, els.thermalSelect]) {
+      const prev = sel.value;
+      sel.innerHTML = '';
+      if (devs.length === 0) {
+        const opt = document.createElement('option');
+        opt.value = '';
+        opt.textContent = sel === els.thermalSelect ? 'No Thermal Cam' : 'Default Camera';
+        sel.appendChild(opt);
+        continue;
+      }
+      devs.forEach((d, idx) => {
+        const opt = document.createElement('option');
+        opt.value = d.deviceId;
+        opt.textContent = d.label || `Camera ${idx + 1}`;
+        sel.appendChild(opt);
+      });
+      if (prev) sel.value = prev;
+      else if (sel === els.thermalSelect && devs.length > 1) sel.selectedIndex = 1;
     }
-    devs.forEach((d, idx) => {
-      const opt = document.createElement('option');
-      opt.value = d.deviceId;
-      opt.textContent = d.label || `Camera ${idx + 1}`;
-      els.cameraSelect.appendChild(opt);
-    });
-    if (prev) els.cameraSelect.value = prev;
   } catch (err) {
     console.warn('enumerateDevices failed:', err);
   }
@@ -173,6 +212,135 @@ async function ensureCameraStarted() {
   }
 }
 
+function maybeStoreThermalFrame(timestampMs, sample) {
+  if (!thermalRecording || recordedThermalFrames.length >= MAX_THERMAL_FRAMES) return;
+  recordedThermalFrames.push({
+    timestampMs,
+    luma: sample.luma,
+    roiMeanTempC: sample.roiMeanTempC,
+    refMeanTempC: sample.refMeanTempC,
+    minTempC: sample.minTempC,
+    maxTempC: sample.maxTempC,
+  });
+  els.thermalRecBtn.textContent = `Stop Rec (${recordedThermalFrames.length})`;
+  els.thermalExportBtn.disabled = recordedThermalFrames.length === 0;
+}
+
+async function connectSecondaryThermal() {
+  if (thermalStream) {
+    stopSecondaryThermal();
+    return;
+  }
+  const deviceId = els.thermalSelect.value;
+  try {
+    thermalStream = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: deviceId ? { deviceId: { exact: deviceId }, width: { ideal: 256 }, height: { ideal: 192 } } : { width: { ideal: 256 }, height: { ideal: 192 } },
+    });
+    els.thermalVideo.srcObject = thermalStream;
+    await els.thermalVideo.play();
+    els.thermalStageFrame.classList.remove('hidden');
+    els.stageGrid.classList.add('dual-stage');
+    els.thermalKpiRow.classList.remove('hidden');
+    els.thermalConnectBtn.textContent = 'Disconnect Thermal';
+    startSecondaryThermalLoop();
+  } catch (err) {
+    els.statusLine.textContent = `Thermal camera error: ${err.message || err}`;
+  }
+}
+
+function stopSecondaryThermal() {
+  if (thermalTimer) {
+    clearInterval(thermalTimer);
+    thermalTimer = null;
+  }
+  if (thermalStream) {
+    for (const t of thermalStream.getTracks()) {
+      try { t.stop(); } catch (_) {}
+    }
+    thermalStream = null;
+  }
+  els.thermalVideo.srcObject = null;
+  els.thermalStageFrame.classList.add('hidden');
+  els.stageGrid.classList.remove('dual-stage');
+  els.thermalConnectBtn.textContent = 'Connect Thermal';
+  if (currentMode !== 'thermal_only') {
+    els.thermalKpiRow.classList.add('hidden');
+  }
+}
+
+function drawSecondaryThermalOverlay() {
+  const c = els.thermalOverlay;
+  const vw = els.thermalVideo.videoWidth || 256;
+  const vh = els.thermalVideo.videoHeight || 192;
+  if (c.width !== vw || c.height !== vh) {
+    c.width = vw;
+    c.height = vh;
+  }
+  const ctx = c.getContext('2d');
+  ctx.clearRect(0, 0, vw, vh);
+  ctx.strokeStyle = '#fbbf24';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(
+    secondaryThermalRoi.x * vw,
+    secondaryThermalRoi.y * vh,
+    secondaryThermalRoi.w * vw,
+    secondaryThermalRoi.h * vh
+  );
+}
+
+function startSecondaryThermalLoop() {
+  if (thermalTimer) clearInterval(thermalTimer);
+  thermalTimer = setInterval(() => {
+    if (!thermalStream) return;
+    drawSecondaryThermalOverlay();
+    const sample = cam.sampleThermalFromVideo(els.thermalVideo, secondaryThermalRoi);
+    if (!sample) return;
+    els.thermalPill.textContent = `Thermal ROI: ${sample.roiMeanTempC.toFixed(1)}°C`;
+    const ts = performance.now();
+    maybeStoreThermalFrame(ts, sample);
+    if (isMeasuring && workerReady) {
+      worker.postMessage({
+        type: 'thermal_sample',
+        timestampMs: ts,
+        roiMeanTempC: sample.roiMeanTempC,
+        refMeanTempC: sample.refMeanTempC,
+        minTempC: sample.minTempC,
+        maxTempC: sample.maxTempC,
+      });
+    }
+  }, 45);
+}
+
+els.mirrorBtn.addEventListener('click', () => {
+  const nextMirror = !cam.mirror;
+  cam.setMirror(nextMirror);
+  els.mirrorBtn.textContent = nextMirror ? 'Facing: Front' : 'Facing: Back';
+});
+
+els.thermalConnectBtn.addEventListener('click', connectSecondaryThermal);
+
+els.thermalRecBtn.addEventListener('click', () => {
+  thermalRecording = !thermalRecording;
+  if (thermalRecording) {
+    recordedThermalFrames = [];
+    els.thermalRecBtn.classList.add('active-rec');
+    els.thermalRecBtn.textContent = 'Stop Rec (0)';
+    els.thermalExportBtn.disabled = true;
+  } else {
+    els.thermalRecBtn.classList.remove('active-rec');
+    els.thermalRecBtn.textContent = `Record Thermal (${recordedThermalFrames.length})`;
+    els.thermalExportBtn.disabled = recordedThermalFrames.length === 0;
+  }
+});
+
+els.thermalExportBtn.addEventListener('click', () => {
+  exportThermalFramesBundle(recordedThermalFrames, THERMAL_CAPTURE_W, THERMAL_CAPTURE_H, {
+    mode: currentMode,
+    facing: cam.mirror ? 'front' : 'back',
+  });
+});
+
 els.modeTabs.forEach((btn) => {
   btn.addEventListener('click', async () => {
     const nextMode = btn.dataset.mode;
@@ -180,12 +348,10 @@ els.modeTabs.forEach((btn) => {
     currentMode = nextMode;
     els.modeTabs.forEach((b) => b.classList.toggle('active', b === btn));
     cam.setMode(currentMode);
-    if (isMeasuring) {
-      stopMeasurement();
-    }
-    if (cam.stream) {
-      await cam.startCamera(els.cameraSelect.value);
-    }
+    els.mirrorBtn.textContent = cam.mirror ? 'Facing: Front' : 'Facing: Back';
+    els.thermalKpiRow.classList.toggle('hidden', currentMode !== 'thermal_only' && !thermalStream);
+    if (isMeasuring) stopMeasurement();
+    if (cam.stream) await cam.startCamera(els.cameraSelect.value);
     worker.postMessage({
       type: 'init',
       mode: currentMode,
@@ -215,22 +381,16 @@ els.autoRoiBtn.addEventListener('click', async () => {
 
 els.torchBtn.addEventListener('click', async () => {
   const ok = await cam.setTorch(!cam.torchEnabled);
-  if (ok) {
-    els.torchBtn.textContent = cam.torchEnabled ? 'Torch: On' : 'Torch: Off';
-  }
+  if (ok) els.torchBtn.textContent = cam.torchEnabled ? 'Torch: On' : 'Torch: Off';
 });
 
 els.startStopBtn.addEventListener('click', async () => {
-  if (isMeasuring) {
-    stopMeasurement();
-  } else {
-    await startMeasurement();
-  }
+  if (isMeasuring) stopMeasurement();
+  else await startMeasurement();
 });
 
 els.exportCsvBtn.addEventListener('click', () => {
-  if (!lastSnapshot) return;
-  exportSnapshotCsv(lastSnapshot, traceRows);
+  if (lastSnapshot) exportSnapshotCsv(lastSnapshot, traceRows);
 });
 
 els.exportJsonBtn.addEventListener('click', () => {
@@ -262,6 +422,8 @@ async function startMeasurement() {
     els.statusLine.textContent =
       currentMode === 'finger_ppg'
         ? 'Hold fingertip gently over rear camera and LED flash without pressing hard...'
+        : currentMode === 'thermal_only'
+        ? 'Align Amber Nostril ROI over nose/mouth in thermal camera...'
         : 'Sit comfortably and breathe normally facing the camera...';
     cam.startCaptureLoop();
   } catch (err) {
@@ -292,16 +454,20 @@ function applyQualityBadge(badgeEl, metricObj, emptyText = 'WAITING') {
 function updateModePlaceholders() {
   els.hrValue.textContent = '--';
   els.rrValue.textContent = '--';
-  els.hrMeta.textContent = currentMode === 'resp_only' ? 'Disabled in Torso RR mode' : 'SQI: -- • SNR: -- dB';
-  els.rrMeta.textContent = currentMode === 'finger_ppg' ? 'Disabled in Finger PPG mode' : 'SQI: -- • SNR: -- dB';
-  applyQualityBadge(els.hrQualityBadge, null, currentMode === 'resp_only' ? 'OFF' : 'WAITING');
-  applyQualityBadge(els.rrQualityBadge, null, currentMode === 'finger_ppg' ? 'OFF' : 'WAITING');
+  els.thermalValue.textContent = '--';
+  els.deltaValue.textContent = '--';
+  els.hrMeta.textContent = currentMode === 'resp_only' || currentMode === 'thermal_only' ? 'Disabled in this mode' : 'SQI: -- • SNR: -- dB';
+  els.rrMeta.textContent = currentMode === 'finger_ppg' || currentMode === 'thermal_only' ? 'Disabled in this mode' : 'SQI: -- • SNR: -- dB';
+  applyQualityBadge(els.hrQualityBadge, null, currentMode === 'resp_only' || currentMode === 'thermal_only' ? 'OFF' : 'WAITING');
+  applyQualityBadge(els.rrQualityBadge, null, currentMode === 'finger_ppg' || currentMode === 'thermal_only' ? 'OFF' : 'WAITING');
+  applyQualityBadge(els.thermalQualityBadge, null, 'WAITING');
 }
 
 function updateDashboard(snap) {
   const hr = snap.heartRate;
   const rr = snap.respRate;
-  const fps = hr?.effectiveFps || rr?.effectiveFps || 0;
+  const trr = snap.thermalRespRate;
+  const fps = hr?.effectiveFps || rr?.effectiveFps || trr?.effectiveFps || 0;
 
   els.fpsPill.textContent = `FPS: ${fps.toFixed(1)} | Timer: ${snap.elapsedSec.toFixed(1)} / ${snap.targetDurationSec.toFixed(0)}s`;
   els.progressFill.style.width = `${(snap.progress * 100).toFixed(1)}%`;
@@ -326,17 +492,30 @@ function updateDashboard(snap) {
     applyQualityBadge(els.rrQualityBadge, null, 'OFF');
   }
 
+  if (trr) {
+    els.thermalKpiRow.classList.remove('hidden');
+    els.thermalValue.textContent = trr.breathsPerMin > 0 ? trr.breathsPerMin.toFixed(1) : '--';
+    els.thermalMeta.textContent = `SQI: ${(trr.confidenceSqi * 100).toFixed(0)}% • Swing: ${trr.roiSwingTempC.toFixed(2)} °C`;
+    applyQualityBadge(els.thermalQualityBadge, trr);
+    if (snap.rrAgreementDeltaBrMin !== null && snap.rrAgreementDeltaBrMin !== undefined) {
+      els.deltaValue.textContent = snap.rrAgreementDeltaBrMin.toFixed(1);
+      els.deltaMeta.textContent = `ROI ${trr.roiMeanTempC.toFixed(1)} °C`;
+    }
+  }
+
   traceRows.push({
     t: Math.round(snap.elapsedSec * 1000),
     hr: hr?.bpm > 0 ? hr.bpm : null,
     hrSqi: hr?.confidenceSqi ?? null,
     rr: rr?.breathsPerMin > 0 ? rr.breathsPerMin : null,
     rrSqi: rr?.confidenceSqi ?? null,
+    thermalRr: trr?.breathsPerMin > 0 ? trr.breathsPerMin : null,
+    thermalSqi: trr?.confidenceSqi ?? null,
   });
 
   cam.drawOverlay(snap);
-  drawWaveforms(hr?.waveform || [], rr?.waveform || []);
-  drawSpectra(hr, rr);
+  drawWaveforms(hr?.waveform || [], rr?.waveform || [], trr?.waveform || []);
+  drawSpectra(hr, rr, trr);
 
   if (snap.progress >= 1.0 && !savedCurrentRun) {
     savedCurrentRun = true;
@@ -346,25 +525,25 @@ function updateDashboard(snap) {
       mode: snap.mode,
       hrBpm: hr?.bpm || null,
       rrBrMin: rr?.breathsPerMin || null,
+      thermalRrBrMin: trr?.breathsPerMin || null,
       hrSqi: hr?.confidenceSqi || 0,
       rrSqi: rr?.confidenceSqi || 0,
     }).then(renderHistory);
 
     if (!els.continuousToggle.checked) {
-      els.statusLine.textContent = '30-second measurement complete. You can export CSV/JSON or start a new run.';
+      els.statusLine.textContent = '30-second measurement complete. You can export CSV/JSON/Thermal or start a new run.';
       stopMeasurement();
     }
   }
 }
 
-function drawWaveforms(hrWave, rrWave) {
+function drawWaveforms(hrWave, rrWave, thermalWave) {
   const c = els.waveformCanvas;
   const ctx = c.getContext('2d');
   const w = c.width;
   const h = c.height;
   ctx.clearRect(0, 0, w, h);
 
-  // Subtle horizontal midline
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -387,17 +566,24 @@ function drawWaveforms(hrWave, rrWave) {
     ctx.stroke();
   };
 
-  if (hrWave.length > 1 && rrWave.length > 1) {
-    plotLine(hrWave, '#fb7185', h * 0.30, h * 0.085);
-    plotLine(rrWave, '#34d399', h * 0.74, h * 0.085);
-  } else if (hrWave.length > 1) {
-    plotLine(hrWave, '#fb7185', h * 0.50, h * 0.14);
-  } else if (rrWave.length > 1) {
-    plotLine(rrWave, '#34d399', h * 0.50, h * 0.14);
+  const active = [];
+  if (hrWave.length > 1) active.push([hrWave, '#fb7185']);
+  if (rrWave.length > 1) active.push([rrWave, '#34d399']);
+  if (thermalWave.length > 1) active.push([thermalWave, '#fbbf24']);
+
+  if (active.length === 1) {
+    plotLine(active[0][0], active[0][1], h * 0.50, h * 0.14);
+  } else if (active.length === 2) {
+    plotLine(active[0][0], active[0][1], h * 0.30, h * 0.085);
+    plotLine(active[1][0], active[1][1], h * 0.74, h * 0.085);
+  } else if (active.length === 3) {
+    plotLine(active[0][0], active[0][1], h * 0.20, h * 0.06);
+    plotLine(active[1][0], active[1][1], h * 0.50, h * 0.06);
+    plotLine(active[2][0], active[2][1], h * 0.80, h * 0.06);
   }
 }
 
-function drawSpectra(hr, rr) {
+function drawSpectra(hr, rr, trr) {
   const c = els.spectrumCanvas;
   const ctx = c.getContext('2d');
   const w = c.width;
@@ -418,7 +604,6 @@ function drawSpectra(hr, rr) {
     ctx.stroke();
   };
 
-  // Axis baseline
   ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -426,12 +611,9 @@ function drawSpectra(hr, rr) {
   ctx.lineTo(w, h - 18);
   ctx.stroke();
 
-  if (hr?.spectrumHz?.length) {
-    drawCurve(hr.spectrumHz, hr.spectrumPower, '#fb7185', 0.667, 3.5);
-  }
-  if (rr?.spectrumHz?.length) {
-    drawCurve(rr.spectrumHz, rr.spectrumPower, '#34d399', 0.1, 1.0);
-  }
+  if (hr?.spectrumHz?.length) drawCurve(hr.spectrumHz, hr.spectrumPower, '#fb7185', 0.667, 3.5);
+  if (rr?.spectrumHz?.length) drawCurve(rr.spectrumHz, rr.spectrumPower, '#34d399', 0.1, 1.0);
+  if (trr?.spectrumHz?.length) drawCurve(trr.spectrumHz, trr.spectrumPower, '#fbbf24', 0.1, 1.0);
 
   ctx.fillStyle = '#94a3b8';
   ctx.font = '11px system-ui, sans-serif';
@@ -448,10 +630,11 @@ async function renderHistory() {
   for (const r of rows) {
     const li = document.createElement('li');
     const dt = new Date(r.timestampMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    const hrTxt = r.hrBpm ? `HR ${r.hrBpm.toFixed(1)} BPM` : '';
-    const rrTxt = r.rrBrMin ? `RR ${r.rrBrMin.toFixed(1)} br/min` : '';
-    const sep = hrTxt && rrTxt ? ' • ' : '';
-    li.innerHTML = `<span>${dt} (${r.mode})</span><strong>${hrTxt}${sep}${rrTxt}</strong>`;
+    const parts = [];
+    if (r.hrBpm) parts.push(`HR ${r.hrBpm.toFixed(1)} BPM`);
+    if (r.rrBrMin) parts.push(`RGB ${r.rrBrMin.toFixed(1)} br/min`);
+    if (r.thermalRrBrMin) parts.push(`Thm ${r.thermalRrBrMin.toFixed(1)} br/min`);
+    li.innerHTML = `<span>${dt} (${r.mode})</span><strong>${parts.join(' • ')}</strong>`;
     els.historyList.appendChild(li);
   }
 }
