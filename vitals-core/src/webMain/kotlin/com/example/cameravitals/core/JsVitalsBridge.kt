@@ -7,6 +7,7 @@ import kotlin.js.JsExport
 
 private var activeWebSession = VitalsSessionCoordinator()
 private val activeBreakAdvisor = BreakAdvisorEngine()
+private var activeMultiPerson = MultiPersonVitalsCoordinator()
 
 @JsExport
 fun initVitalsSession(
@@ -219,4 +220,112 @@ fun stopBreakPacerJson(): String {
 @JsExport
 fun getBreakAdvisorJson(): String {
     return activeBreakAdvisor.snapshotJson()
+}
+
+@JsExport
+fun initMultiPersonSession(
+    modeId: String,
+    targetDurationSec: Double,
+    torsoWidth: Int,
+    torsoHeight: Int,
+    maxPeople: Int
+) {
+    activeMultiPerson = MultiPersonVitalsCoordinator(
+        maxPeople = maxPeople.coerceIn(1, 4),
+        targetDurationSec = targetDurationSec,
+        torsoWidth = torsoWidth,
+        torsoHeight = torsoHeight
+    )
+    activeMultiPerson.setMode(MeasurementMode.fromId(modeId))
+}
+
+@JsExport
+fun resetMultiPersonSession() {
+    activeMultiPerson.reset()
+}
+
+@JsExport
+fun matchOrCreatePersonTrack(
+    timestampMs: Double,
+    fx: Double,
+    fy: Double,
+    fw: Double,
+    fh: Double,
+    tx: Double,
+    ty: Double,
+    tw: Double,
+    th: Double,
+    excludeCsv: String
+): Int {
+    val excludes = HashSet<Int>()
+    if (excludeCsv.isNotBlank()) {
+        for (part in excludeCsv.split(',')) {
+            part.trim().toIntOrNull()?.let { excludes.add(it) }
+        }
+    }
+    return activeMultiPerson.matchOrCreateTrack(
+        timestampMs = timestampMs,
+        faceBox = TrackedBox(fx.toFloat(), fy.toFloat(), fw.toFloat(), fh.toFloat()),
+        torsoBox = TrackedBox(tx.toFloat(), ty.toFloat(), tw.toFloat(), th.toFloat()),
+        excludeTrackIds = excludes
+    )
+}
+
+@JsExport
+fun pushMultiPersonFrameLatin1(
+    trackId: Int,
+    timestampMs: Double,
+    fx: Double,
+    fy: Double,
+    fw: Double,
+    fh: Double,
+    tx: Double,
+    ty: Double,
+    tw: Double,
+    th: Double,
+    hasFaceRgb: Boolean,
+    r: Double,
+    g: Double,
+    b: Double,
+    torsoLumaLatin1: String,
+    motionGated: Boolean
+) {
+    val len = torsoLumaLatin1.length
+    val floats = if (len > 0) {
+        FloatArray(len).also { arr ->
+            val inv255 = 1.0f / 255.0f
+            for (i in 0 until len) {
+                arr[i] = (torsoLumaLatin1[i].code and 0xFF) * inv255
+            }
+        }
+    } else null
+    activeMultiPerson.pushPersonFrame(
+        trackId = trackId,
+        timestampMs = timestampMs,
+        faceBox = TrackedBox(fx.toFloat(), fy.toFloat(), fw.toFloat(), fh.toFloat()),
+        torsoBox = TrackedBox(tx.toFloat(), ty.toFloat(), tw.toFloat(), th.toFloat()),
+        faceRgb = if (hasFaceRgb) doubleArrayOf(r, g, b) else null,
+        torsoLuma = floats,
+        motionGated = motionGated
+    )
+}
+
+@JsExport
+fun assignMultiPersonProfile(
+    trackId: Int,
+    profileId: String,
+    profileName: String,
+    matchConfidence: Double
+) {
+    activeMultiPerson.assignProfile(trackId, profileId, profileName, matchConfidence)
+}
+
+@JsExport
+fun pruneMultiPersonTracks(timestampMs: Double) {
+    activeMultiPerson.pruneStale(timestampMs)
+}
+
+@JsExport
+fun getMultiPersonSnapshotJson(forceRecompute: Boolean): String {
+    return activeMultiPerson.snapshotJson(forceRecompute)
 }

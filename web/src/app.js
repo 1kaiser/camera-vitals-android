@@ -118,6 +118,10 @@ const els = {
   waveformCanvas: document.getElementById('waveformCanvas'),
   spectrumCanvas: document.getElementById('spectrumCanvas'),
   computeMeta: document.getElementById('computeMeta'),
+  fsGroupStrip: document.getElementById('fsGroupStrip'),
+  multiPersonCard: document.getElementById('multiPersonCard'),
+  multiCountBadge: document.getElementById('multiCountBadge'),
+  multiPersonGrid: document.getElementById('multiPersonGrid'),
   historyTitle: document.getElementById('historyTitle'),
   filterAllToggle: document.getElementById('filterAllToggle'),
   exportPersonCsvBtn: document.getElementById('exportPersonCsvBtn'),
@@ -135,6 +139,7 @@ let workerReady = false;
 let workerBackend = 'booting';
 let workerBusy = false;
 let lastSnapshot = null;
+let lastMultiPerson = null;
 let traceRows = [];
 let deferredInstallPrompt = null;
 let savedCurrentRun = false;
@@ -169,6 +174,31 @@ function buildCandidatesPipe() {
     .join('|');
 }
 
+const MULTI_PERSON_COLORS = ['#0284c7', '#10b981', '#f59e0b', '#ec4899'];
+
+function findTrackIdForBox(faceBox, slotIndex) {
+  const people = lastMultiPerson?.people;
+  if (!Array.isArray(people) || people.length === 0) return 0;
+  if (faceBox) {
+    const cx = faceBox.x + faceBox.w * 0.5;
+    const cy = faceBox.y + faceBox.h * 0.5;
+    let bestId = 0;
+    let bestD2 = 0.25 * 0.25;
+    for (const p of people) {
+      if (!p?.faceBox) continue;
+      const px = p.faceBox.x + p.faceBox.w * 0.5;
+      const py = p.faceBox.y + p.faceBox.h * 0.5;
+      const d2 = (px - cx) * (px - cx) + (py - cy) * (py - cy);
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        bestId = p.trackId;
+      }
+    }
+    if (bestId > 0) return bestId;
+  }
+  return people[slotIndex]?.trackId || 0;
+}
+
 const cam = new WebcamController({
   videoEl: els.video,
   overlayCanvas: els.overlay,
@@ -179,8 +209,17 @@ const cam = new WebcamController({
     }
     if (!isMeasuring || !workerReady || workerBusy) return;
     workerBusy = true;
-    if (payload.torsoLuma) {
-      worker.postMessage(payload, [payload.torsoLuma]);
+    const transfers = [];
+    if (payload.torsoLuma) transfers.push(payload.torsoLuma);
+    if (Array.isArray(payload.multiPeople)) {
+      for (const mp of payload.multiPeople) {
+        if (mp?.torsoLuma && mp.torsoLuma !== payload.torsoLuma) {
+          transfers.push(mp.torsoLuma);
+        }
+      }
+    }
+    if (transfers.length > 0) {
+      worker.postMessage(payload, transfers);
     } else {
       worker.postMessage(payload);
     }
@@ -196,6 +235,24 @@ const cam = new WebcamController({
       rgb32Latin1: patchSample.rgb32Latin1,
       candidatesPipe,
     });
+  },
+  onMultiFacePatches: (patches) => {
+    if (!workerReady || !Array.isArray(patches)) return;
+    const candidatesPipe = buildCandidatesPipe();
+    if (!candidatesPipe) return;
+    for (const patch of patches) {
+      const trackId = findTrackIdForBox(patch.faceBox, patch.slotIndex);
+      if (trackId <= 0) continue;
+      worker.postMessage({
+        type: 'extract_and_match',
+        requestId: ++workerReqSeq,
+        purpose: 'match',
+        slotIndex: patch.slotIndex,
+        trackId,
+        rgb32Latin1: patch.rgb32Latin1,
+        candidatesPipe,
+      });
+    }
   },
   onCapabilities: (caps) => {
     els.torchBtn.classList.toggle('hidden', !caps.hasTorch);
@@ -216,6 +273,7 @@ window.__VITALS_DEBUG__ = {
     lowCpuDeskMode,
     desktopAlertsEnabled,
     lastSnapshot,
+    multiPerson: lastMultiPerson,
     breakCoach: lastBreakCoach,
     traceCount: traceRows.length,
     thermalConnected: Boolean(thermalStream),
@@ -539,6 +597,7 @@ function renderBreakCoach(bc) {
       body: JSON.stringify({
         profileId: activeProfile?.id || 'guest',
         snapshot: lastSnapshot,
+        multiPerson: lastMultiPerson,
         breakCoach: bc,
       }),
     }).catch(() => {});
@@ -626,16 +685,29 @@ worker.onmessage = async (ev) => {
         window.__VITALS_DEBUG__._pendingEnrollResolve = null;
         pending.resolve(created);
       }
-    } else if (msg.purpose === 'match' && msg.match && !profileSelectionLocked) {
-      const matched = profiles.find((p) => p.id === msg.match.profileId);
-      if (matched) {
-        const switched = matched.id !== activeProfile.id;
-        activeProfile = matched;
-        lastMatchScore = msg.match.score;
-        els.profileSelect.value = matched.id;
-        updateProfileUi();
-        if (switched) seedBreakAdvisorForActiveProfile(true);
-        await renderHistory();
+    } else if (msg.purpose === 'match' && msg.match) {
+      if (msg.trackId > 0) {
+        const matched = profiles.find((p) => p.id === msg.match.profileId);
+        if (matched) {
+          worker.postMessage({
+            type: 'assign_person_profile',
+            trackId: msg.trackId,
+            profileId: matched.id,
+            profileName: matched.name,
+            matchConfidence: msg.match.score ?? 0.0,
+          });
+        }
+      } else if (!profileSelectionLocked) {
+        const matched = profiles.find((p) => p.id === msg.match.profileId);
+        if (matched) {
+          const switched = matched.id !== activeProfile.id;
+          activeProfile = matched;
+          lastMatchScore = msg.match.score;
+          els.profileSelect.value = matched.id;
+          updateProfileUi();
+          if (switched) seedBreakAdvisorForActiveProfile(true);
+          await renderHistory();
+        }
       }
     }
     return;
@@ -643,8 +715,9 @@ worker.onmessage = async (ev) => {
   if (msg.type === 'snapshot') {
     workerBusy = false;
     lastSnapshot = msg.snapshot;
+    lastMultiPerson = msg.multiPerson || null;
     els.computeMeta.textContent = `Worker (${msg.backend}): ${msg.computeMs.toFixed(1)} ms/frame`;
-    updateDashboard(msg.snapshot);
+    updateDashboard(msg.snapshot, lastMultiPerson);
     if (msg.breakCoach) renderBreakCoach(msg.breakCoach);
     return;
   }
@@ -1207,12 +1280,47 @@ async function persistSnapshotToDb(snap) {
   });
 }
 
+async function persistMultiPersonToDb(multiSnap, baseSnap) {
+  if (!multiSnap || !Array.isArray(multiSnap.people) || multiSnap.people.length === 0) return;
+  const baseTs = Date.now();
+  for (let i = 0; i < multiSnap.people.length; i++) {
+    const p = multiSnap.people[i];
+    const hr = p.heartRate;
+    const rr = p.respRate;
+    const resolvedName = (p.profileName && p.profileName.trim()) ? p.profileName.trim() : `Person ${p.trackId || (i + 1)}`;
+    const resolvedId = (p.profileId && p.profileId !== 'guest') ? p.profileId : `track-${p.trackId || (i + 1)}`;
+    await saveSessionRecord({
+      id: baseTs + i,
+      timestampMs: baseTs,
+      profileId: resolvedId,
+      profileName: resolvedName,
+      mode: baseSnap.mode,
+      facing: cam.mirror ? 'front' : 'back',
+      hrBpm: hr?.bpm > 0 ? hr.bpm : null,
+      rrBrMin: rr?.breathsPerMin > 0 ? rr.breathsPerMin : null,
+      rgbBreathCount: rr ? (rr.breathCount ?? 0) : null,
+      thermalRrBrMin: null,
+      thermalBreathCount: null,
+      rrDelta: null,
+      hrSqi: hr?.confidenceSqi || 0,
+      rrSqi: rr?.confidenceSqi || 0,
+      matchScore: p.matchConfidence ?? null,
+    });
+  }
+}
+
 function stopMeasurement() {
   if (isMeasuring && !savedCurrentRun && lastSnapshot && lastSnapshot.elapsedSec >= 8.0) {
     savedCurrentRun = true;
-    persistSnapshotToDb(lastSnapshot).then(renderHistory);
+    const persistPromise = (lastMultiPerson && lastMultiPerson.count >= 2)
+      ? persistMultiPersonToDb(lastMultiPerson, lastSnapshot)
+      : persistSnapshotToDb(lastSnapshot);
+    persistPromise.then(renderHistory);
   }
   isMeasuring = false;
+  lastMultiPerson = null;
+  if (els.multiPersonCard) els.multiPersonCard.classList.add('hidden');
+  if (els.fsGroupStrip) els.fsGroupStrip.classList.add('hidden');
   cam.stopCaptureLoop();
   els.startStopBtn.textContent = 'Start 30s Measurement';
   els.startStopBtn.classList.remove('stop');
@@ -1244,7 +1352,82 @@ function updateModePlaceholders() {
   applyQualityBadge(els.thermalQualityBadge, null, 'WAITING');
 }
 
-function updateDashboard(snap) {
+function renderMultiPerson(multi) {
+  const people = Array.isArray(multi?.people) ? multi.people : [];
+  const active = people.length >= 2;
+  if (els.multiPersonCard) els.multiPersonCard.classList.toggle('hidden', !active);
+  if (els.fsGroupStrip) els.fsGroupStrip.classList.toggle('hidden', !active);
+  if (!active) return;
+
+  if (els.multiCountBadge) {
+    els.multiCountBadge.textContent = `${people.length} people`;
+  }
+  if (els.multiPersonGrid) {
+    els.multiPersonGrid.innerHTML = '';
+    people.forEach((p, idx) => {
+      const color = MULTI_PERSON_COLORS[idx % MULTI_PERSON_COLORS.length];
+      const name = (p.profileName && p.profileName.trim()) ? p.profileName.trim() : `Person ${p.trackId || (idx + 1)}`;
+      const hr = p.heartRate;
+      const rr = p.respRate;
+      const hrStr = hr?.bpm > 0 ? `${hr.bpm.toFixed(1)} BPM` : '-- BPM';
+      const rrStr = rr?.breathsPerMin > 0 ? `${rr.breathsPerMin.toFixed(1)} br/m` : '-- br/m';
+      const bCount = rr?.breathCount ?? 0;
+      const sqi = Math.round(((rr?.confidenceSqi ?? hr?.confidenceSqi ?? 0) * 100));
+      const card = document.createElement('div');
+      card.className = 'multi-person-item';
+      const head = document.createElement('div');
+      head.className = 'mp-head';
+      const title = document.createElement('span');
+      title.className = 'mp-title';
+      const dot = document.createElement('span');
+      dot.className = 'mp-dot';
+      dot.style.background = color;
+      title.appendChild(dot);
+      title.appendChild(document.createTextNode(name));
+      const badge = document.createElement('span');
+      badge.className = `badge ${sqi >= 55 ? 'badge-good' : (sqi >= 30 ? 'badge-fair' : 'badge-muted')}`;
+      badge.textContent = `${sqi}% SQI`;
+      head.appendChild(title);
+      head.appendChild(badge);
+      const metrics = document.createElement('div');
+      metrics.className = 'mp-metrics';
+      const hrSpan = document.createElement('span');
+      hrSpan.className = 'mp-metric-val';
+      hrSpan.textContent = hrStr;
+      const rrSpan = document.createElement('span');
+      rrSpan.className = 'mp-metric-val';
+      rrSpan.textContent = rrStr;
+      metrics.appendChild(hrSpan);
+      metrics.appendChild(rrSpan);
+      const sub = document.createElement('div');
+      sub.className = 'mp-sub';
+      sub.textContent = `Track #${p.trackId || (idx + 1)} • ${bCount} breaths`;
+      card.appendChild(head);
+      card.appendChild(metrics);
+      card.appendChild(sub);
+      els.multiPersonGrid.appendChild(card);
+    });
+  }
+  if (els.fsGroupStrip) {
+    els.fsGroupStrip.innerHTML = '';
+    people.forEach((p, idx) => {
+      const color = MULTI_PERSON_COLORS[idx % MULTI_PERSON_COLORS.length];
+      const name = (p.profileName && p.profileName.trim()) ? p.profileName.trim() : `P${p.trackId || (idx + 1)}`;
+      const hrStr = p.heartRate?.bpm > 0 ? p.heartRate.bpm.toFixed(0) : '--';
+      const rrStr = p.respRate?.breathsPerMin > 0 ? p.respRate.breathsPerMin.toFixed(1) : '--';
+      const chip = document.createElement('span');
+      chip.className = 'fs-group-chip';
+      const dot = document.createElement('span');
+      dot.className = 'mp-dot';
+      dot.style.background = color;
+      chip.appendChild(dot);
+      chip.appendChild(document.createTextNode(`${name}: ${hrStr} BPM · ${rrStr} br/m`));
+      els.fsGroupStrip.appendChild(chip);
+    });
+  }
+}
+
+function updateDashboard(snap, multi = null) {
   const hr = snap.heartRate;
   const rr = snap.respRate;
   const trr = snap.thermalRespRate;
@@ -1315,23 +1498,32 @@ function updateDashboard(snap) {
   });
 
   if (!lowCpuDeskMode && !document.hidden) {
-    cam.drawOverlay(snap);
+    cam.drawOverlay(snap, multi);
     drawWaveforms(hr?.waveform || [], rr?.waveform || [], trr?.waveform || []);
     drawOverlaySparkline(hr?.waveform || [], rr?.waveform || [], trr?.waveform || []);
     drawSpectra(hr, rr, trr);
   }
+  renderMultiPerson(multi);
 
   if (snap.progress >= 1.0) {
     if (!els.continuousToggle.checked) {
       if (!savedCurrentRun) {
         savedCurrentRun = true;
-        persistSnapshotToDb(snap).then(renderHistory);
+        const persistPromise = (multi && multi.count >= 2)
+          ? persistMultiPersonToDb(multi, snap)
+          : persistSnapshotToDb(snap);
+        persistPromise.then(renderHistory);
       }
-      els.statusLine.textContent = `30-second measurement complete for ${activeProfile.name}. Logged to IndexedDB.`;
+      els.statusLine.textContent = (multi && multi.count >= 2)
+        ? `30-second group measurement complete (${multi.count} people). Logged to IndexedDB.`
+        : `30-second measurement complete for ${activeProfile.name}. Logged to IndexedDB.`;
       stopMeasurement();
     } else if (snap.elapsedSec >= nextContinuousLogSec) {
       nextContinuousLogSec = snap.elapsedSec + 30.0;
-      persistSnapshotToDb(snap).then(renderHistory);
+      const persistPromise = (multi && multi.count >= 2)
+        ? persistMultiPersonToDb(multi, snap)
+        : persistSnapshotToDb(snap);
+      persistPromise.then(renderHistory);
     }
   }
 }

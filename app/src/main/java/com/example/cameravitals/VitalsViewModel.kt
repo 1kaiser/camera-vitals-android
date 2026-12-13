@@ -14,6 +14,8 @@ import com.example.cameravitals.core.FaceProfileMatcher
 import com.example.cameravitals.core.HeadPose
 import com.example.cameravitals.core.HeadPoseMath
 import com.example.cameravitals.core.MeasurementMode
+import com.example.cameravitals.core.MultiPersonVitalsCoordinator
+import com.example.cameravitals.core.PersonVitalsSnapshot
 import com.example.cameravitals.core.ThermalFaceTracker
 import com.example.cameravitals.core.TrackedBox
 import com.example.cameravitals.core.VitalsConstants
@@ -92,6 +94,7 @@ data class VitalsUiState(
     val lowCpuDeskMode: Boolean = false,
     val breakCoach: BreakAdvisorSnapshot = BreakAdvisorEngine().snapshot(),
     val snapshot: DualVitalsSnapshot? = null,
+    val trackedPeople: List<PersonVitalsSnapshot> = emptyList(),
     val computeMs: Double = 0.0,
     val statusText: String = "Select Front/Back camera or connect USB thermal camera, then tap Start.",
     val history: List<SavedReading> = emptyList(),
@@ -101,6 +104,7 @@ data class VitalsUiState(
 
 class VitalsViewModel(application: Application) : AndroidViewModel(application) {
     private val coordinator = VitalsSessionCoordinator()
+    private val multiCoordinator = MultiPersonVitalsCoordinator(maxPeople = 4)
     private val profileDb = SqliteProfileDatabase(application)
     private val thermalTracker = ThermalFaceTracker()
     private val breakAdvisor = BreakAdvisorEngine()
@@ -119,6 +123,7 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
     private val thermalResetRequested = AtomicBoolean(false)
 
     @Volatile private var latestIspFaceRect: NormalizedRect? = null
+    @Volatile private var latestIspFaces: List<NormalizedRect> = emptyList()
     @Volatile private var latestIspFaceWallMs: Long = 0L
     @Volatile private var latestLiveFaceRgb32: FloatArray? = null
     @Volatile private var lastThermalFaceNorm: NormalizedRect? = null
@@ -187,6 +192,9 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         val initialMode = explicitModeId?.let { MeasurementMode.fromId(it) }
             ?: MeasurementMode.DUAL_WEBCAM_RPPG_RR
         coordinator.setMode(initialMode)
+        multiCoordinator.setMode(
+            if (initialMode == MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR) MeasurementMode.RESPIRATORY_ONLY else initialMode
+        )
         _uiState.update {
             it.copy(
                 mode = initialMode,
@@ -206,6 +214,9 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectMode(mode: MeasurementMode) {
         coordinator.setMode(mode)
+        multiCoordinator.setMode(
+            if (mode == MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR) MeasurementMode.RESPIRATORY_ONLY else mode
+        )
         synchronized(tracePoints) { tracePoints.clear() }
         savedThisRun = false
         nextContinuousLogSec = 30.0
@@ -240,6 +251,7 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         prevRawPoseRef = null
         activeTrackedPose = null
         latestIspFaceRect = null
+        latestIspFaces = emptyList()
         latestIspFaceWallMs = 0L
         lastPreviewUiUpdateWallMs = 0L
         lastSnapshotUiUpdateWallMs = 0L
@@ -336,6 +348,15 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
     fun onCamera2IspFace(normRect: NormalizedRect?) {
         if (normRect != null) {
             latestIspFaceRect = normRect
+            latestIspFaces = listOf(normRect)
+            latestIspFaceWallMs = System.currentTimeMillis()
+        }
+    }
+
+    fun onCamera2IspFaces(rects: List<NormalizedRect>) {
+        if (rects.isNotEmpty()) {
+            latestIspFaces = rects
+            latestIspFaceRect = rects.maxByOrNull { it.w * it.h }
             latestIspFaceWallMs = System.currentTimeMillis()
         }
     }
@@ -343,6 +364,11 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
     fun recentIspFaceOrNull(): NormalizedRect? {
         val ageMs = System.currentTimeMillis() - latestIspFaceWallMs
         return if (ageMs in 0..800L) latestIspFaceRect else null
+    }
+
+    fun recentIspFacesOrNull(): List<NormalizedRect> {
+        val ageMs = System.currentTimeMillis() - latestIspFaceWallMs
+        return if (ageMs in 0..800L) latestIspFaces else emptyList()
     }
 
     fun connectOrDisconnectThermal() {
@@ -468,6 +494,7 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
 
     private fun startMeasurementInternal() {
         coordinator.reset()
+        multiCoordinator.reset()
         synchronized(tracePoints) { tracePoints.clear() }
         savedThisRun = false
         nextContinuousLogSec = 30.0
@@ -492,6 +519,7 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
                 isMeasuring = true,
                 torchEnabled = useTorch,
                 snapshot = null,
+                trackedPeople = emptyList(),
                 headPose = null,
                 poseMotionGated = false,
                 lastExportMessage = null,
@@ -638,6 +666,52 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
                         motionGated = motionGated
                     )
                 }
+
+                if (payload.multiPeople.size >= 2) {
+                    val candidates = if (state.profiles.size > 1) {
+                        state.profiles.mapNotNull { p ->
+                            if (p.descriptorCsv.isBlank()) null
+                            else p.id to FaceProfileMatcher.decodeCsv(p.descriptorCsv)
+                        }
+                    } else emptyList()
+                    val usedTrackIds = HashSet<Int>(4)
+                    for (sample in payload.multiPeople) {
+                        val fBox = TrackedBox(sample.faceBox.x, sample.faceBox.y, sample.faceBox.w, sample.faceBox.h)
+                        val tBox = TrackedBox(sample.torsoBox.x, sample.torsoBox.y, sample.torsoBox.w, sample.torsoBox.h)
+                        val trackId = multiCoordinator.matchOrCreateTrack(
+                            timestampMs = payload.timestampMs,
+                            faceBox = fBox,
+                            torsoBox = tBox,
+                            excludeTrackIds = usedTrackIds
+                        )
+                        if (trackId > 0) {
+                            usedTrackIds.add(trackId)
+                            val pGated = (sample.headPose?.motionGated == true) || state.poseMotionGated
+                            multiCoordinator.pushPersonFrame(
+                                trackId = trackId,
+                                timestampMs = payload.timestampMs,
+                                faceBox = fBox,
+                                torsoBox = tBox,
+                                faceRgb = sample.faceRgb,
+                                torsoLuma = sample.torsoLuma,
+                                motionGated = pGated
+                            )
+                            val patch = sample.facePatchRgb32
+                            if (patch != null && candidates.isNotEmpty() && !HeadPoseMath.shouldFreezeProfileMatch(sample.headPose)) {
+                                val query = FaceProfileMatcher.extractDescriptorFromRgb32(patch)
+                                val matched = FaceProfileMatcher.matchProfile(query, candidates)
+                                if (matched != null) {
+                                    val matchedName = state.profiles.firstOrNull { it.id == matched.profileId }?.name
+                                        ?: matched.profileId
+                                    multiCoordinator.assignProfile(trackId, matched.profileId, matchedName, matched.score)
+                                }
+                            }
+                        }
+                    }
+                    multiCoordinator.pruneStale(payload.timestampMs)
+                } else if (multiCoordinator.snapshot(forceRecompute = false).people.isNotEmpty()) {
+                    multiCoordinator.pruneStale(payload.timestampMs + 5000.0)
+                }
             }
             MeasurementMode.THERMAL_ONLY -> Unit
             MeasurementMode.CONCURRENT_BACK_PPG_FRONT_RR -> Unit
@@ -754,6 +828,8 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
     private fun publishSnapshot(computeMs: Double, motionGated: Boolean = false) {
         val state = _uiState.value
         val snap = coordinator.snapshot(forceRecompute = false)
+        val multiSnap = multiCoordinator.snapshot(forceRecompute = false)
+        val activePeople = if (multiSnap.people.size >= 2) multiSnap.people else emptyList()
         val nowWallMs = System.currentTimeMillis()
         val subjectPresent = (nowWallMs - measurementStartedWallMs < 3500L) ||
             (nowWallMs - lastSubjectSeenWallMs <= 3500L) ||
@@ -839,13 +915,21 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
             if (!state.continuous) {
                 nextMeasuring = false
                 nextTorch = false
-                nextStatus = "30-second capture complete."
+                nextStatus = if (activePeople.size >= 2) {
+                    "30-second group capture complete (${activePeople.size} people)."
+                } else {
+                    "30-second capture complete."
+                }
                 if (thermalRecorder.isRecording()) {
                     val stoppedDir = thermalRecorder.stopSession()
                     if (stoppedDir != null) lastThermalSessionDirPath = stoppedDir.absolutePath
                 }
             }
-            persistSessionRecord(snap)
+            if (activePeople.size >= 2) {
+                persistMultiPersonRecords(activePeople, snap)
+            } else {
+                persistSessionRecord(snap)
+            }
         }
 
         val uiIntervalMs = if (state.lowCpuDeskMode) 400L else 120L
@@ -855,6 +939,7 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
             _uiState.update {
                 it.copy(
                     snapshot = snap,
+                    trackedPeople = activePeople,
                     breakCoach = breakSnap,
                     computeMs = computeMs,
                     isMeasuring = nextMeasuring,
@@ -930,6 +1015,40 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         )
         viewModelScope.launch(Dispatchers.IO) {
             profileDb.insertSession(session)
+            val filterId = if (_uiState.value.showAllProfilesHistory) null else _uiState.value.activeProfile?.id
+            val updated = profileDb.listSessions(filterId, limit = 150)
+            _uiState.update { it.copy(profileSessions = updated) }
+        }
+    }
+
+    private fun persistMultiPersonRecords(people: List<PersonVitalsSnapshot>, baseSnap: DualVitalsSnapshot) {
+        if (people.isEmpty()) return
+        val baseTs = System.currentTimeMillis()
+        val sessions = people.mapIndexed { idx, person ->
+            val profId = if (person.profileId != "guest" && person.profileId.isNotBlank()) {
+                person.profileId
+            } else {
+                "track_${person.trackId}"
+            }
+            LoggedVitalsSession(
+                profileId = profId,
+                profileName = person.profileName.ifBlank { "Person ${idx + 1}" },
+                timestampMs = baseTs + idx,
+                mode = baseSnap.mode.id,
+                durationSec = baseSnap.elapsedSec,
+                hrBpm = person.heartRate?.bpm?.takeIf { it > 0.0 },
+                hrSqi = person.heartRate?.confidenceSqi,
+                rgbRrBrMin = person.respRate?.breathsPerMin?.takeIf { it > 0.0 },
+                rgbRrSqi = person.respRate?.confidenceSqi,
+                rgbBreathCount = person.respRate?.breathCount ?: 0,
+                thermalRrBrMin = null,
+                thermalSqi = null,
+                thermalBreathCount = 0,
+                thermalSessionDir = null
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            sessions.forEach { profileDb.insertSession(it) }
             val filterId = if (_uiState.value.showAllProfilesHistory) null else _uiState.value.activeProfile?.id
             val updated = profileDb.listSessions(filterId, limit = 150)
             _uiState.update { it.copy(profileSessions = updated) }

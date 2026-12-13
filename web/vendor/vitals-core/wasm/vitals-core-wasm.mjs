@@ -93,6 +93,13 @@ export const {
     startBreakPacerJson,
     stopBreakPacerJson,
     getBreakAdvisorJson,
+    initMultiPersonSession,
+    resetMultiPersonSession,
+    matchOrCreatePersonTrack,
+    pushMultiPersonFrameLatin1,
+    assignMultiPersonProfile,
+    pruneMultiPersonTracks,
+    getMultiPersonSnapshotJson,
     memory
 } = exports
 

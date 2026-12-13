@@ -128,11 +128,13 @@ import com.example.cameravitals.camera.CameraFpsSelector
 import com.example.cameravitals.camera.CameraVitalsAnalyzer
 import com.example.cameravitals.camera.FillCenterViewportMapper
 import com.example.cameravitals.camera.MediaPipeFacePoseDetector
+import com.example.cameravitals.camera.NormalizedRect
 import com.example.cameravitals.core.BreakAdvisorSnapshot
 import com.example.cameravitals.core.BreakCoachStatus
 import com.example.cameravitals.core.BreathPhase
 import com.example.cameravitals.core.HeadPoseMath
 import com.example.cameravitals.core.MeasurementMode
+import com.example.cameravitals.core.PersonVitalsSnapshot
 import com.example.cameravitals.core.SignalQualityLevel
 import com.example.cameravitals.core.TrackedBox
 import com.example.cameravitals.data.ProfileSlugHelper
@@ -153,6 +155,12 @@ private val EspressoPill = Color(0xFF4A372B)
 private val EspressoDeep = Color(0xFF2B1F18)
 private val ThermalGoldTop = Color(0xFFC97A0C)
 private val ThermalGoldBot = Color(0xFF8E4C04)
+private val MultiPersonPalette = listOf(
+    Color(0xFF0284C7),
+    Color(0xFF10B981),
+    Color(0xFFF59E0B),
+    Color(0xFFEC4899)
+)
 
 @Composable
 fun VitalsScreen(
@@ -882,6 +890,10 @@ private fun FullScreenCaptureView(
                             onClick = { viewModel.stopBreakPacer() }
                         )
                     }
+                }
+
+                if (state.trackedPeople.size >= 2) {
+                    GroupVitalsStrip(people = state.trackedPeople)
                 }
 
                 // Frosted Overlaid Live KPI Cards
@@ -2005,6 +2017,39 @@ private fun RoiOverlayCanvas(
             return@Canvas
         }
 
+        if (state.trackedPeople.size >= 2) {
+            state.trackedPeople.forEachIndexed { idx, person ->
+                val personColor = MultiPersonPalette[idx % MultiPersonPalette.size]
+                if (state.mode == MeasurementMode.DUAL_WEBCAM_RPPG_RR) {
+                    val fr = FillCenterViewportMapper.normRectToViewRect(
+                        NormalizedRect(person.faceBox.x, person.faceBox.y, person.faceBox.w, person.faceBox.h),
+                        state.cameraUprightAspect,
+                        w,
+                        h
+                    )
+                    drawRect(
+                        color = personColor,
+                        topLeft = Offset(fr.left, fr.top),
+                        size = ComposeSize(fr.width, fr.height),
+                        style = Stroke(width = 4f)
+                    )
+                }
+                val tr = FillCenterViewportMapper.normRectToViewRect(
+                    NormalizedRect(person.torsoBox.x, person.torsoBox.y, person.torsoBox.w, person.torsoBox.h),
+                    state.cameraUprightAspect,
+                    w,
+                    h
+                )
+                drawRect(
+                    color = personColor.copy(alpha = 0.85f),
+                    topLeft = Offset(tr.left, tr.top),
+                    size = ComposeSize(tr.width, tr.height),
+                    style = Stroke(width = 3.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 6f)))
+                )
+            }
+            return@Canvas
+        }
+
         if (state.mode == MeasurementMode.DUAL_WEBCAM_RPPG_RR) {
             val fr = FillCenterViewportMapper.normRectToViewRect(state.faceRoi, state.cameraUprightAspect, w, h)
             drawRect(
@@ -2106,6 +2151,7 @@ private fun CameraPreviewAndAnalyzer(
             onAnalyzed = viewModel::onFrameAnalyzed,
             autoTrackProvider = { latestState.autoTrackEnabled },
             ispFaceProvider = { viewModel.recentIspFaceOrNull() },
+            ispFacesProvider = { viewModel.recentIspFacesOrNull() },
             poseDetector = poseDetector
         )
     }
@@ -2204,15 +2250,20 @@ private fun CameraPreviewAndAnalyzer(
                     ) {
                         val faces = result.get(CaptureResult.STATISTICS_FACES)
                         if (faces.isNullOrEmpty()) return
-                        val best = faces.maxByOrNull { it.bounds.width() * it.bounds.height() } ?: return
                         val activeArr = result.get(CaptureResult.SCALER_CROP_REGION) ?: activeArrayRef.get() ?: return
-                        val mapped = Camera2FaceMapper.sensorRectToUprightNorm(
-                            faceBounds = best.bounds,
-                            activeArray = activeArr,
-                            rotationDegrees = sensorOrientRef.get(),
-                            mirrorHorizontal = (mirrorRef.get() == 1)
-                        )
-                        viewModel.onCamera2IspFace(mapped)
+                        val rotDeg = sensorOrientRef.get()
+                        val mirrorH = mirrorRef.get() == 1
+                        val mappedList = faces.take(4).mapNotNull { f ->
+                            Camera2FaceMapper.sensorRectToUprightNorm(
+                                faceBounds = f.bounds,
+                                activeArray = activeArr,
+                                rotationDegrees = rotDeg,
+                                mirrorHorizontal = mirrorH
+                            )
+                        }.sortedBy { it.x + it.w * 0.5f }
+                        if (mappedList.isNotEmpty()) {
+                            viewModel.onCamera2IspFaces(mappedList)
+                        }
                     }
                 })
             } catch (_: Exception) {
@@ -2411,6 +2462,10 @@ private fun MetricsPane(
                     modifier = Modifier.weight(1f)
                 )
             }
+        }
+
+        if (state.trackedPeople.size >= 2) {
+            GroupVitalsCard(people = state.trackedPeople)
         }
 
         BreakCoachCard(state = state, viewModel = viewModel)
@@ -2795,6 +2850,115 @@ private fun KpiMetricCard(
                     .background(SoftPillBg, CircleShape)
                     .padding(horizontal = 8.dp, vertical = 3.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun GroupVitalsStrip(people: List<PersonVitalsSnapshot>) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        people.forEachIndexed { idx, person ->
+            val dotColor = MultiPersonPalette[idx % MultiPersonPalette.size]
+            val hrStr = person.heartRate?.bpm?.takeIf { it > 0.0 }?.let { "${"%.0f".format(it)}" } ?: "--"
+            val rrStr = person.respRate?.breathsPerMin?.takeIf { it > 0.0 }?.let { "${"%.1f".format(it)}" } ?: "--"
+            val name = person.profileName.ifBlank { "P${person.trackId}" }
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color(0xBA0F172A))
+                    .border(1.dp, Color.White.copy(alpha = 0.22f), CircleShape)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(modifier = Modifier.size(8.dp).background(dotColor, CircleShape))
+                Text(
+                    text = "$name: $hrStr BPM · $rrStr br/m",
+                    color = Color.White,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupVitalsCard(people: List<PersonVitalsSnapshot>) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = CardBg),
+        border = BorderStroke(1.dp, CardBorder),
+        elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+        shape = RoundedCornerShape(28.dp)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Simultaneous Group Vitals", color = InkPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    text = "${people.size} people",
+                    color = Color(0xFF047857),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .background(Color(0xFFECFDF5), CircleShape)
+                        .padding(horizontal = 9.dp, vertical = 3.dp)
+                )
+            }
+            people.forEachIndexed { idx, person ->
+                val dotColor = MultiPersonPalette[idx % MultiPersonPalette.size]
+                val hrStr = person.heartRate?.bpm?.takeIf { it > 0.0 }?.let { "${"%.1f".format(it)} BPM" } ?: "-- BPM"
+                val rrStr = person.respRate?.breathsPerMin?.takeIf { it > 0.0 }?.let { "${"%.1f".format(it)} br/m" } ?: "-- br/m"
+                val breaths = person.respRate?.breathCount ?: 0
+                val sqiPct = (((person.respRate?.confidenceSqi ?: person.heartRate?.confidenceSqi) ?: 0.0) * 100.0).toInt()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(SoftPillBg)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(modifier = Modifier.size(9.dp).background(dotColor, CircleShape))
+                        Column {
+                            Text(
+                                text = person.profileName.ifBlank { "Person ${idx + 1}" },
+                                color = InkPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Track #${person.trackId} • $breaths breaths • SQI $sqiPct%",
+                                color = MutedText,
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
+                    Text(
+                        text = "$hrStr  •  $rrStr",
+                        color = InkPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
         }
     }
 }

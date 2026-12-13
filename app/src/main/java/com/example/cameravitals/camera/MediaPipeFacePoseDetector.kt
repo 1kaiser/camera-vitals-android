@@ -45,10 +45,13 @@ class MediaPipeFacePoseDetector(
     private var closed = false
     private var lastTimestampMs = 0L
 
-    fun detectFromUprightBitmap(bitmap: Bitmap, timestampMs: Long): PoseDetectionResult? {
+    fun detectFromUprightBitmap(bitmap: Bitmap, timestampMs: Long): PoseDetectionResult? =
+        detectAllFromUprightBitmap(bitmap, timestampMs).firstOrNull()
+
+    fun detectAllFromUprightBitmap(bitmap: Bitmap, timestampMs: Long): List<PoseDetectionResult> {
         synchronized(lock) {
-            if (closed) return null
-            val lm = ensureLandmarkerLocked() ?: return null
+            if (closed) return emptyList()
+            val lm = ensureLandmarkerLocked() ?: return emptyList()
             val safeTs = maxOf(lastTimestampMs + 1L, timestampMs)
             lastTimestampMs = safeTs
 
@@ -62,74 +65,84 @@ class MediaPipeFacePoseDetector(
                     } catch (_: Exception) {
                     }
                 }
-                val landmarks = res.faceLandmarks().firstOrNull() ?: return null
-                if (landmarks.size <= LANDMARK_RIGHT_EYE_INNER) return null
-
-                var minX = 1f
-                var minY = 1f
-                var maxX = 0f
-                var maxY = 0f
-                for (i in landmarks.indices) {
-                    val p = landmarks[i]
-                    val px = p.x()
-                    val py = p.y()
-                    if (px < minX) minX = px
-                    if (py < minY) minY = py
-                    if (px > maxX) maxX = px
-                    if (py > maxY) maxY = py
-                }
-
-                val fw = (maxX - minX).coerceIn(0.14f, 0.56f)
-                val fh = (maxY - minY).coerceIn(0.14f, 0.54f)
-                val fx = minX.coerceIn(0.02f, 0.98f - fw)
-                val fy = minY.coerceIn(0.02f, 0.72f - fh)
-                val faceBox = NormalizedRect(fx, fy, fw, fh)
-
-                val chin = landmarks[LANDMARK_CHIN]
-                val nose = landmarks[LANDMARK_NOSE_TIP]
-                val leftEyeX = (landmarks[LANDMARK_LEFT_EYE_OUTER].x() + landmarks[LANDMARK_LEFT_EYE_INNER].x()) * 0.5f
-                val leftEyeY = (landmarks[LANDMARK_LEFT_EYE_OUTER].y() + landmarks[LANDMARK_LEFT_EYE_INNER].y()) * 0.5f
-                val rightEyeX = (landmarks[LANDMARK_RIGHT_EYE_OUTER].x() + landmarks[LANDMARK_RIGHT_EYE_INNER].x()) * 0.5f
-                val rightEyeY = (landmarks[LANDMARK_RIGHT_EYE_OUTER].y() + landmarks[LANDMARK_RIGHT_EYE_INNER].y()) * 0.5f
-
-                val chinX = chin.x().coerceIn(0f, 1f)
-                val chinY = chin.y().coerceIn(0f, 1f)
-                val noseX = nose.x().coerceIn(0f, 1f)
-                val noseY = nose.y().coerceIn(0f, 1f)
-
+                val allLandmarks = res.faceLandmarks()
+                if (allLandmarks.isEmpty()) return emptyList()
                 val matrixOpt = res.facialTransformationMatrixes()
-                val matrix = if (matrixOpt.isPresent) matrixOpt.get().firstOrNull() else null
-                val pose = if (matrix != null && matrix.size >= 16) {
-                    HeadPoseMath.fromMatrix4x4(
-                        m = matrix,
-                        mirrorHorizontal = false,
-                        source = "mediapipe"
-                    )
-                } else {
-                    HeadPoseMath.fromUprightLandmarks(
-                        leftEyeX = leftEyeX,
-                        leftEyeY = leftEyeY,
-                        rightEyeX = rightEyeX,
-                        rightEyeY = rightEyeY,
-                        noseX = noseX,
-                        noseY = noseY,
-                        chinX = chinX,
-                        chinY = chinY,
-                        source = "mediapipe_landmarks"
+                val matrices = if (matrixOpt.isPresent) matrixOpt.get() else emptyList()
+
+                val results = ArrayList<PoseDetectionResult>(allLandmarks.size)
+                for (faceIdx in allLandmarks.indices) {
+                    val landmarks = allLandmarks[faceIdx]
+                    if (landmarks.size <= LANDMARK_RIGHT_EYE_INNER) continue
+
+                    var minX = 1f
+                    var minY = 1f
+                    var maxX = 0f
+                    var maxY = 0f
+                    for (i in landmarks.indices) {
+                        val p = landmarks[i]
+                        val px = p.x()
+                        val py = p.y()
+                        if (px < minX) minX = px
+                        if (py < minY) minY = py
+                        if (px > maxX) maxX = px
+                        if (py > maxY) maxY = py
+                    }
+
+                    val fw = (maxX - minX).coerceIn(0.14f, 0.56f)
+                    val fh = (maxY - minY).coerceIn(0.14f, 0.54f)
+                    val fx = minX.coerceIn(0.02f, 0.98f - fw)
+                    val fy = minY.coerceIn(0.02f, 0.72f - fh)
+                    val faceBox = NormalizedRect(fx, fy, fw, fh)
+
+                    val chin = landmarks[LANDMARK_CHIN]
+                    val nose = landmarks[LANDMARK_NOSE_TIP]
+                    val leftEyeX = (landmarks[LANDMARK_LEFT_EYE_OUTER].x() + landmarks[LANDMARK_LEFT_EYE_INNER].x()) * 0.5f
+                    val leftEyeY = (landmarks[LANDMARK_LEFT_EYE_OUTER].y() + landmarks[LANDMARK_LEFT_EYE_INNER].y()) * 0.5f
+                    val rightEyeX = (landmarks[LANDMARK_RIGHT_EYE_OUTER].x() + landmarks[LANDMARK_RIGHT_EYE_INNER].x()) * 0.5f
+                    val rightEyeY = (landmarks[LANDMARK_RIGHT_EYE_OUTER].y() + landmarks[LANDMARK_RIGHT_EYE_INNER].y()) * 0.5f
+
+                    val chinX = chin.x().coerceIn(0f, 1f)
+                    val chinY = chin.y().coerceIn(0f, 1f)
+                    val noseX = nose.x().coerceIn(0f, 1f)
+                    val noseY = nose.y().coerceIn(0f, 1f)
+
+                    val matrix = matrices.getOrNull(faceIdx)
+                    val pose = if (matrix != null && matrix.size >= 16) {
+                        HeadPoseMath.fromMatrix4x4(
+                            m = matrix,
+                            mirrorHorizontal = false,
+                            source = "mediapipe"
+                        )
+                    } else {
+                        HeadPoseMath.fromUprightLandmarks(
+                            leftEyeX = leftEyeX,
+                            leftEyeY = leftEyeY,
+                            rightEyeX = rightEyeX,
+                            rightEyeY = rightEyeY,
+                            noseX = noseX,
+                            noseY = noseY,
+                            chinX = chinX,
+                            chinY = chinY,
+                            source = "mediapipe_landmarks"
+                        )
+                    }
+
+                    results.add(
+                        PoseDetectionResult(
+                            faceBox = faceBox,
+                            headPose = pose,
+                            chinNormX = chinX,
+                            chinNormY = chinY,
+                            noseNormX = noseX,
+                            noseNormY = noseY
+                        )
                     )
                 }
-
-                PoseDetectionResult(
-                    faceBox = faceBox,
-                    headPose = pose,
-                    chinNormX = chinX,
-                    chinNormY = chinY,
-                    noseNormX = noseX,
-                    noseNormY = noseY
-                )
+                results.sortedBy { it.faceBox.x + it.faceBox.w * 0.5f }
             } catch (t: Throwable) {
                 Log.w(TAG, "FaceLandmarker inference warning: ${t.message}")
-                null
+                emptyList()
             }
         }
     }
@@ -145,7 +158,7 @@ class MediaPipeFacePoseDetector(
             val options = FaceLandmarker.FaceLandmarkerOptions.builder()
                 .setBaseOptions(baseOptions)
                 .setRunningMode(RunningMode.VIDEO)
-                .setNumFaces(1)
+                .setNumFaces(4)
                 .setMinFaceDetectionConfidence(0.45f)
                 .setMinFacePresenceConfidence(0.45f)
                 .setMinTrackingConfidence(0.45f)

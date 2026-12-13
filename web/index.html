@@ -115,6 +115,8 @@
             </div>
           </div>
 
+          <div id="fsGroupStrip" class="fs-group-strip hidden" aria-live="polite"></div>
+
           <div id="heroMetricsOverlay" class="hero-metrics-overlay">
             <div class="overlay-kpi-grid">
               <div id="overlayHrTile" class="overlay-kpi-tile">
@@ -230,6 +232,14 @@
           <div id="deltaMeta" class="kpi-meta">Pair both cameras for cross-check</div>
         </article>
       </div>
+
+      <article id="multiPersonCard" class="card multi-person-card hidden" aria-live="polite">
+        <div class="chart-header">
+          <span>Simultaneous Multi-Person Vitals</span>
+          <span id="multiCountBadge" class="badge badge-good">0 people</span>
+        </div>
+        <div id="multiPersonGrid" class="multi-person-grid"></div>
+      </article>
 
       <article id="breakCoachCard" class="card break-card">
         <div class="break-header">

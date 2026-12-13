@@ -14,7 +14,7 @@ function bytesToLatin1(u8) {
 }
 
 export class WebcamController {
-  constructor({ videoEl, overlayCanvas, onFrameData, onCapabilities, onError, onFacePatch }) {
+  constructor({ videoEl, overlayCanvas, onFrameData, onCapabilities, onError, onFacePatch, onMultiFacePatches }) {
     this.video = videoEl;
     this.overlay = overlayCanvas;
     this.overlayCtx = overlayCanvas.getContext('2d');
@@ -23,6 +23,7 @@ export class WebcamController {
     this.onCapabilities = onCapabilities;
     this.onError = onError;
     this.onFacePatch = onFacePatch;
+    this.onMultiFacePatches = onMultiFacePatches;
 
     this.sampleCanvas = document.createElement('canvas');
     this.sampleCanvas.width = 160;
@@ -57,6 +58,7 @@ export class WebcamController {
     this.faceRoi = { x: 0.38, y: 0.12, w: 0.24, h: 0.24 };
     this.torsoRoi = { x: 0.16, y: 0.42, w: 0.68, h: 0.50 };
     this.thermalRoi = { x: 0.36, y: 0.34, w: 0.28, h: 0.24 };
+    this.detectedPeople = [];
     this.autoTrackEnabled = true;
     this.roiLocked = false;
     this.dragTarget = null;
@@ -74,7 +76,7 @@ export class WebcamController {
     this._lastFrameWallMs = 0;
     this._lastEmittedTsMs = 0;
     this._faceDetector = typeof globalThis.FaceDetector === 'function'
-      ? new globalThis.FaceDetector({ fastMode: true, maxDetectedFaces: 1 })
+      ? new globalThis.FaceDetector({ fastMode: true, maxDetectedFaces: 4 })
       : null;
     this._detectorBusy = false;
 
@@ -225,6 +227,180 @@ export class WebcamController {
     const tx = Math.min(0.96 - tw, Math.max(0.04, f.x + f.w * 0.5 - tw * 0.5));
     const ty = Math.min(0.97 - th, Math.max(f.y + f.h * 0.92, f.y + f.h + 0.03));
     this.torsoRoi = { x: tx, y: ty, w: tw, h: th };
+  }
+
+  _detectMultipleSkinFaceBoxesFromSample(data, sw, sh, maxFaces = 4) {
+    const gw = 40;
+    const gh = 28;
+    const maxScanY = Math.floor(sh * 0.68);
+    const hits = new Uint16Array(gw * gh);
+    const xScale = gw / sw;
+    const yScale = gh / Math.max(1, maxScanY);
+
+    for (let y = 2; y < maxScanY; y++) {
+      const gy = Math.min(gh - 1, Math.floor(y * yScale));
+      const rowOff = gy * gw;
+      for (let x = 4; x < sw - 4; x++) {
+        const idx = (y * sw + x) * 4;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
+        const yLuma = 0.299 * r + 0.587 * g + 0.114 * b;
+        const cb = 128 - 0.168736 * r - 0.331264 * g + 0.5 * b;
+        const cr = 128 + 0.5 * r - 0.418688 * g - 0.081312 * b;
+        if (yLuma > 45 && r > g && cb >= 75 && cb <= 132 && cr >= 131 && cr <= 176) {
+          const gx = Math.min(gw - 1, Math.floor(x * xScale));
+          hits[rowOff + gx]++;
+        }
+      }
+    }
+
+    const mask = new Uint8Array(gw * gh);
+    let totalActive = 0;
+    for (let i = 0; i < hits.length; i++) {
+      if (hits[i] >= 3) {
+        mask[i] = 1;
+        totalActive++;
+      }
+    }
+    if (totalActive < 10) return [];
+
+    const visited = new Uint8Array(gw * gh);
+    const queue = new Int16Array(gw * gh);
+    const blobs = [];
+    for (let i = 0; i < gw * gh; i++) {
+      if (!mask[i] || visited[i]) continue;
+      let qh = 0;
+      let qt = 0;
+      queue[qt++] = i;
+      visited[i] = 1;
+      let minGx = gw, maxGx = 0, minGy = gh, maxGy = 0, area = 0;
+      while (qh < qt) {
+        const cur = queue[qh++];
+        const cx = cur % gw;
+        const cy = (cur / gw) | 0;
+        area++;
+        if (cx < minGx) minGx = cx;
+        if (cx > maxGx) maxGx = cx;
+        if (cy < minGy) minGy = cy;
+        if (cy > maxGy) maxGy = cy;
+        const neighbors = [
+          cx > 0 ? cur - 1 : -1,
+          cx + 1 < gw ? cur + 1 : -1,
+          cy > 0 ? cur - gw : -1,
+          cy + 1 < gh ? cur + gw : -1,
+        ];
+        for (const nb of neighbors) {
+          if (nb >= 0 && mask[nb] && !visited[nb]) {
+            visited[nb] = 1;
+            queue[qt++] = nb;
+          }
+        }
+      }
+      if (area >= 12) {
+        const rawW = (maxGx - minGx + 1) / gw;
+        const rawH = ((maxGy - minGy + 1) / gh) * 0.68;
+        const aspect = rawW / Math.max(0.01, rawH);
+        if (aspect >= 0.35 && aspect <= 2.6) {
+          const fw = Math.min(0.42, Math.max(0.11, rawW));
+          const fh = Math.min(0.38, Math.max(0.13, rawH));
+          const x0 = Math.min(0.96 - fw, Math.max(0.03, (minGx + maxGx + 1) * 0.5 / gw - fw * 0.5));
+          const y0 = Math.min(0.56 - fh, Math.max(0.02, (minGy / gh) * 0.68));
+          blobs.push({ x: x0, y: y0, w: fw, h: fh, area });
+        }
+      }
+    }
+
+    if (blobs.length <= 1) {
+      const single = this._detectSkinFaceBoxFromSample(data, sw, sh);
+      return single ? [single] : [];
+    }
+
+    blobs.sort((a, b) => (a.x + a.w * 0.5) - (b.x + b.w * 0.5));
+    return blobs.slice(0, maxFaces).map(({ x, y, w, h }) => ({ x, y, w, h }));
+  }
+
+  _computeNonOverlappingPeople(faceBoxes) {
+    if (!faceBoxes || faceBoxes.length === 0) return [];
+    const sorted = [...faceBoxes]
+      .map((f) => ({
+        x: Math.min(0.96 - f.w, Math.max(0.02, f.x)),
+        y: Math.min(0.66 - f.h, Math.max(0.02, f.y)),
+        w: Math.min(0.45, Math.max(0.10, f.w)),
+        h: Math.min(0.42, Math.max(0.12, f.h)),
+      }))
+      .sort((a, b) => (a.x + a.w * 0.5) - (b.x + b.w * 0.5))
+      .slice(0, 4);
+
+    if (sorted.length === 1) {
+      return [{ faceBox: sorted[0], torsoBox: this.torsoRoi }];
+    }
+
+    const torsos = sorted.map((f) => {
+      const tw = Math.min(0.65, Math.max(0.18, 2.2 * f.w));
+      const th = Math.min(0.56, Math.max(0.28, 1.4 * f.h));
+      const tx = Math.min(0.96 - tw, Math.max(0.02, f.x + f.w * 0.5 - tw * 0.5));
+      const ty = Math.min(0.97 - th, Math.max(f.y + f.h * 0.92, f.y + f.h + 0.03));
+      return { x: tx, y: ty, w: tw, h: th };
+    });
+
+    for (let i = 0; i < sorted.length - 1; i++) {
+      const cxL = sorted[i].x + sorted[i].w * 0.5;
+      const cxR = sorted[i + 1].x + sorted[i + 1].w * 0.5;
+      const midX = Math.min(0.85, Math.max(0.15, 0.5 * (cxL + cxR)));
+
+      const maxRight = Math.min(0.96, Math.max(0.14, midX - 0.01));
+      let lx0 = Math.min(maxRight - 0.12, Math.max(0.02, torsos[i].x));
+      let lx1 = Math.min(torsos[i].x + torsos[i].w, maxRight);
+      if (lx1 - lx0 < 0.12) {
+        lx0 = Math.max(0.02, lx1 - 0.12);
+        lx1 = Math.min(0.98, Math.max(lx1, lx0 + 0.12));
+      }
+      torsos[i] = { x: lx0, y: torsos[i].y, w: Math.max(0.10, lx1 - lx0), h: torsos[i].h };
+
+      const minLeft = Math.min(0.86, Math.max(0.04, midX + 0.01));
+      const rx1Orig = Math.min(0.98, Math.max(0.14, torsos[i + 1].x + torsos[i + 1].w));
+      let rx0 = Math.min(0.86, Math.max(torsos[i + 1].x, minLeft));
+      let rx1 = rx1Orig;
+      if (rx1 - rx0 < 0.12) {
+        rx1 = Math.min(0.98, rx0 + 0.12);
+        rx0 = Math.min(rx0, rx1 - 0.12);
+      }
+      torsos[i + 1] = { x: rx0, y: torsos[i + 1].y, w: Math.max(0.10, rx1 - rx0), h: torsos[i + 1].h };
+    }
+
+    return sorted.map((faceBox, idx) => ({ faceBox, torsoBox: torsos[idx] }));
+  }
+
+  _updateDetectedPeople(rawFaceBoxes) {
+    if (!rawFaceBoxes || rawFaceBoxes.length === 0) return;
+    if (rawFaceBoxes.length === 1) {
+      if (this.autoTrackEnabled && !this.roiLocked) {
+        this._applyDetectedFaceBox(rawFaceBoxes[0], true);
+      }
+      this.detectedPeople = [{ faceBox: { ...this.faceRoi }, torsoBox: { ...this.torsoRoi } }];
+      return;
+    }
+    const sorted = [...rawFaceBoxes].sort((a, b) => (a.x + a.w * 0.5) - (b.x + b.w * 0.5)).slice(0, 4);
+    const prev = this.detectedPeople;
+    const smoothedFaces = sorted.map((fb, idx) => {
+      const p = prev.length === sorted.length ? prev[idx]?.faceBox : null;
+      if (p && Math.abs((p.x + p.w * 0.5) - (fb.x + fb.w * 0.5)) < 0.18) {
+        return {
+          x: p.x + 0.28 * (fb.x - p.x),
+          y: p.y + 0.28 * (fb.y - p.y),
+          w: p.w + 0.28 * (fb.w - p.w),
+          h: p.h + 0.28 * (fb.h - p.h),
+        };
+      }
+      return fb;
+    });
+    const geoms = this._computeNonOverlappingPeople(smoothedFaces);
+    this.detectedPeople = geoms;
+    if (geoms.length > 0 && this.autoTrackEnabled && !this.roiLocked) {
+      this.faceRoi = { ...geoms[0].faceBox };
+      this.torsoRoi = { ...geoms[0].torsoBox };
+    }
   }
 
   _detectSkinFaceBoxFromSample(data, sw, sh) {
@@ -445,10 +621,11 @@ export class WebcamController {
       .then((faces) => {
         if (faces && faces.length > 0) {
           this.lastFaceSeenMs = performance.now();
-          if (this.autoTrackEnabled && !this.roiLocked) {
-            const bb = faces[0].boundingBox;
-            this._applyDetectedFaceBox({ x: bb.x / vw, y: bb.y / vh, w: bb.width / vw, h: bb.height / vh }, true);
-          }
+          const boxes = faces.slice(0, 4).map((f) => {
+            const bb = f.boundingBox;
+            return { x: bb.x / vw, y: bb.y / vh, w: bb.width / vw, h: bb.height / vh };
+          });
+          this._updateDetectedPeople(boxes);
         }
       })
       .catch(() => {})
@@ -515,12 +692,12 @@ export class WebcamController {
       if (this._faceDetector) {
         this._maybeRunDetector(vw, vh);
       } else {
-        const box = this._detectSkinFaceBoxFromSample(sampleData, sw, sh);
-        if (box) {
+        const boxes = this._detectMultipleSkinFaceBoxesFromSample(sampleData, sw, sh, 4);
+        if (boxes.length > 0) {
           this.lastFaceSeenMs = nowWall;
-          if (this.autoTrackEnabled && !this.roiLocked) {
-            this._applyDetectedFaceBox(box, true);
-          }
+          this._updateDetectedPeople(boxes);
+        } else if ((nowWall - this.lastFaceSeenMs) > 2500) {
+          this.detectedPeople = [];
         }
       }
     }
@@ -540,26 +717,54 @@ export class WebcamController {
     this._prevTorsoCyPx = torsoCyPx;
     this._prevTrackTsMs = timestampMs;
 
-    if (this._frameSeq % 25 === 5 && this.onFacePatch) {
-      const patchSample = this.extractFaceSampleFromElement(this.video, this.faceRoi);
-      if (patchSample) this.onFacePatch(patchSample);
+    if (this._frameSeq % 25 === 5) {
+      if (this.detectedPeople.length >= 2 && this.onMultiFacePatches) {
+        const patches = [];
+        for (let i = 0; i < this.detectedPeople.length; i++) {
+          const ps = this.extractFaceSampleFromElement(this.video, this.detectedPeople[i].faceBox);
+          if (ps) {
+            patches.push({ slotIndex: i, faceBox: this.detectedPeople[i].faceBox, rgb32Latin1: ps.rgb32Latin1 });
+          }
+        }
+        if (patches.length > 0) this.onMultiFacePatches(patches);
+      } else if (this.onFacePatch) {
+        const patchSample = this.extractFaceSampleFromElement(this.video, this.faceRoi);
+        if (patchSample) this.onFacePatch(patchSample);
+      }
     }
+
+    const extractLumaForBox = (tb) => {
+      const sx = Math.max(0, Math.floor(tb.x * vw));
+      const sy = Math.max(0, Math.floor(tb.y * vh));
+      const swCrop = Math.max(8, Math.min(vw - sx, Math.floor(tb.w * vw)));
+      const shCrop = Math.max(8, Math.min(vh - sy, Math.floor(tb.h * vh)));
+      this.torsoCtx.drawImage(this.video, sx, sy, swCrop, shCrop, 0, 0, TORSO_PATCH_W, TORSO_PATCH_H);
+      const torsoRgba = this.torsoCtx.getImageData(0, 0, TORSO_PATCH_W, TORSO_PATCH_H).data;
+      const buf = new Uint8Array(TORSO_PATCH_W * TORSO_PATCH_H);
+      for (let i = 0, p = 0; i < buf.length; i++, p += 4) {
+        buf[i] = (77 * torsoRgba[p] + 150 * torsoRgba[p + 1] + 29 * torsoRgba[p + 2]) >> 8;
+      }
+      return buf;
+    };
 
     let faceRgb = null;
     if (this.mode === 'dual_rppg') {
       faceRgb = this._sampleFaceRgb(sampleData, sw, sh, this.faceRoi);
     }
+    const luma = extractLumaForBox(this.torsoRoi);
 
-    const sx = Math.floor(this.torsoRoi.x * vw);
-    const sy = Math.floor(this.torsoRoi.y * vh);
-    const swCrop = Math.max(8, Math.floor(this.torsoRoi.w * vw));
-    const shCrop = Math.max(8, Math.floor(this.torsoRoi.h * vh));
-    this.torsoCtx.drawImage(this.video, sx, sy, swCrop, shCrop, 0, 0, TORSO_PATCH_W, TORSO_PATCH_H);
-    const torsoRgba = this.torsoCtx.getImageData(0, 0, TORSO_PATCH_W, TORSO_PATCH_H).data;
-
-    const luma = new Uint8Array(TORSO_PATCH_W * TORSO_PATCH_H);
-    for (let i = 0, p = 0; i < luma.length; i++, p += 4) {
-      luma[i] = (77 * torsoRgba[p] + 150 * torsoRgba[p + 1] + 29 * torsoRgba[p + 2]) >> 8;
+    let multiPeople = null;
+    if (this.detectedPeople.length >= 2) {
+      multiPeople = this.detectedPeople.map((person) => {
+        const pRgb = this.mode === 'dual_rppg' ? this._sampleFaceRgb(sampleData, sw, sh, person.faceBox) : null;
+        const pLuma = extractLumaForBox(person.torsoBox);
+        return {
+          faceBox: person.faceBox,
+          torsoBox: person.torsoBox,
+          faceRgb: pRgb,
+          torsoLuma: pLuma.buffer,
+        };
+      });
     }
 
     this.onFrameData?.({
@@ -569,6 +774,7 @@ export class WebcamController {
       subjectPresent: this.subjectPresent,
       faceRgb,
       torsoLuma: luma.buffer,
+      multiPeople,
       boxDyPatchPx,
       motionGated,
     });
@@ -712,7 +918,7 @@ export class WebcamController {
     return [allR / c, allG / c, allB / c];
   }
 
-  drawOverlay(snapshot) {
+  drawOverlay(snapshot, multiPersonSnapshot = null) {
     this._syncOverlaySize();
     const ctx = this.overlayCtx;
     const w = this.overlay.width;
@@ -762,6 +968,53 @@ export class WebcamController {
       ctx.fillStyle = '#fbbf24';
       ctx.font = '600 12px system-ui, sans-serif';
       ctx.fillText(this.autoTrackEnabled && !this.roiLocked ? 'Thermal Nostril (Track)' : 'Thermal Nostril ROI', lx + 6, Math.max(16, nr.y - 8));
+      return;
+    }
+
+    const groupList = (multiPersonSnapshot?.people?.length >= 2)
+      ? multiPersonSnapshot.people
+      : (this.detectedPeople.length >= 2
+          ? this.detectedPeople.map((d, idx) => ({
+              slotIndex: idx,
+              profileName: `Person ${idx + 1}`,
+              faceBox: d.faceBox,
+              torsoBox: d.torsoBox,
+              heartRate: null,
+              respRate: null,
+            }))
+          : null);
+
+    if (groupList && (this.mode === 'dual_rppg' || this.mode === 'resp_only')) {
+      const palette = ['#38bdf8', '#fbbf24', '#c084fc', '#fb7185'];
+      groupList.forEach((p, idx) => {
+        const col = palette[idx % palette.length];
+        if (this.mode === 'dual_rppg' && p.faceBox) {
+          const fr = toDisplayRect(p.faceBox);
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 2.5;
+          ctx.strokeRect(fr.x, fr.y, fr.w, fr.h);
+          const hrStr = p.heartRate?.bpm > 0 ? `${p.heartRate.bpm.toFixed(0)} BPM` : '-- BPM';
+          const rrStr = p.respRate?.breathsPerMin > 0 ? `${p.respRate.breathsPerMin.toFixed(1)} br/m` : '-- br/m';
+          const bStr = p.respRate ? ` (${p.respRate.breathCount || 0}b)` : '';
+          const tag = `${p.profileName || `P${idx + 1}`} • ${hrStr} • ${rrStr}${bStr}`;
+          const twPx = Math.min(w - 16, Math.max(150, tag.length * 6.8 + 14));
+          const lx = Math.max(8, Math.min(w - twPx - 4, fr.x));
+          const ly = Math.max(2, fr.y - 22);
+          ctx.fillStyle = 'rgba(11, 18, 32, 0.84)';
+          ctx.fillRect(lx, ly, twPx, 20);
+          ctx.fillStyle = col;
+          ctx.font = '600 11.5px system-ui, sans-serif';
+          ctx.fillText(tag, lx + 6, ly + 14);
+        }
+        if (p.torsoBox) {
+          const tr = toDisplayRect(p.torsoBox);
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 2.0;
+          ctx.setLineDash([6, 4]);
+          ctx.strokeRect(tr.x, tr.y, tr.w, tr.h);
+          ctx.setLineDash([]);
+        }
+      });
       return;
     }
 

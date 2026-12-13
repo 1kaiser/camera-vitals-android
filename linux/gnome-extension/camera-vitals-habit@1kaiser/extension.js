@@ -73,6 +73,11 @@ export default class CameraVitalsHabitExtension extends Extension {
         this._metricsItem = new PopupMenu.PopupMenuItem('RR: --  •  Base: --  •  HR: --', {reactive: false});
         menu.addMenuItem(this._metricsItem);
 
+        this._groupItem = new PopupMenu.PopupMenuItem('', {reactive: false});
+        this._groupItem.label.add_style_class_name('cv-menu-sub');
+        this._groupItem.visible = false;
+        menu.addMenuItem(this._groupItem);
+
         this._habitItem = new PopupMenu.PopupMenuItem('Streak: 0d  •  Calm: 0.0m  •  Strain: 0.0m', {reactive: false});
         menu.addMenuItem(this._habitItem);
 
@@ -177,6 +182,8 @@ export default class CameraVitalsHabitExtension extends Extension {
         this._headlineItem?.label.set_text('Vitals Habit Daemon Offline');
         this._detailItem?.label.set_text('Start camera-vitals-habit.service to resume monitoring');
         this._metricsItem?.label.set_text('RR: --  •  Base: --  •  HR: --');
+        if (this._groupItem)
+            this._groupItem.visible = false;
     }
 
     _renderStatus(data) {
@@ -234,6 +241,21 @@ export default class CameraVitalsHabitExtension extends Extension {
         this._headlineItem?.label.set_text(paused ? 'Webcam Paused (Privacy / External Use)' : (bc.headline || 'Monitoring Breathing'));
         this._detailItem?.label.set_text(bc.detail || 'Strict physiological tracking (no fixed desk timer)');
         this._metricsItem?.label.set_text(`RR: ${rrTxt} br/m  •  Base: ${baseTxt}  •  HR: ${hrTxt} BPM`);
+        const mp = data.multiPerson;
+        if (this._groupItem) {
+            if (mp && Array.isArray(mp.people) && mp.people.length >= 2) {
+                const summary = mp.people.map((p, idx) => {
+                    const name = (p.profileName && p.profileName.trim()) ? p.profileName.trim() : `P${p.trackId || (idx + 1)}`;
+                    const phr = p.heartRate?.bpm > 0 ? p.heartRate.bpm.toFixed(0) : '--';
+                    const prr = p.respRate?.breathsPerMin > 0 ? p.respRate.breathsPerMin.toFixed(1) : '--';
+                    return `${name}: ${phr}/${prr}`;
+                }).join(' | ');
+                this._groupItem.label.set_text(`Group (${mp.people.length}): ${summary}`);
+                this._groupItem.visible = true;
+            } else {
+                this._groupItem.visible = false;
+            }
+        }
         this._habitItem?.label.set_text(`Streak: ${streak}d  •  Calm: ${calmDec}m  •  Strain: ${strainDec}m`);
         this._countsItem?.label.set_text(
             `Resets: ${hab.resetsCompleted ?? 0}  •  Breaks: ${hab.naturalBreaks ?? 0}  •  Apnea/Drift: ${hab.apneaEpisodes ?? 0}/${hab.driftEpisodes ?? 0}`

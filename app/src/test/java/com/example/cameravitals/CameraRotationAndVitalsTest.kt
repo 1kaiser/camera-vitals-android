@@ -12,9 +12,12 @@ import com.example.cameravitals.core.BreathPhase
 import com.example.cameravitals.core.EulerianRespRateEngine
 import com.example.cameravitals.core.HeadPoseMath
 import com.example.cameravitals.core.MeasurementMode
+import com.example.cameravitals.core.MultiPersonGeometryHelper
+import com.example.cameravitals.core.MultiPersonVitalsCoordinator
 import com.example.cameravitals.core.PpgHeartRateEngine
 import com.example.cameravitals.core.RppgHeartRateEngine
 import com.example.cameravitals.core.ThermalRespRateEngine
+import com.example.cameravitals.core.TrackedBox
 import com.example.cameravitals.core.VitalsConstants
 import com.example.cameravitals.core.VitalsSessionCoordinator
 import com.example.cameravitals.data.LoggedVitalsSession
@@ -503,5 +506,65 @@ class CameraRotationAndVitalsTest {
         assertEquals(BreakCoachStatus.AWAY, snap.status)
         assertEquals(BreakTriggerReason.NONE, snap.reason)
         assertEquals(0.0, snap.strainScore, 1e-6)
+    }
+
+    @Test
+    fun multiPersonGeometrySeparationAndIndependentVitalsTest() {
+        val leftFace = TrackedBox(0.16f, 0.14f, 0.18f, 0.22f)
+        val rightFace = TrackedBox(0.64f, 0.14f, 0.18f, 0.22f)
+        val geoms = MultiPersonGeometryHelper.computeNonOverlappingBoxes(
+            faces = listOf(leftFace, rightFace),
+            maxPeople = 4
+        )
+        assertEquals(2, geoms.size)
+        val leftTorsoRight = geoms[0].torsoBox.x + geoms[0].torsoBox.w
+        val rightTorsoLeft = geoms[1].torsoBox.x
+        assertTrue(leftTorsoRight < rightTorsoLeft)
+
+        val coord = MultiPersonVitalsCoordinator(maxPeople = 4, targetDurationSec = 18.0)
+        val tidLeft = coord.matchOrCreateTrack(0.0, geoms[0].faceBox, geoms[0].torsoBox)
+        val tidRight = coord.matchOrCreateTrack(0.0, geoms[1].faceBox, geoms[1].torsoBox, excludeTrackIds = setOf(tidLeft))
+        assertTrue(tidLeft > 0 && tidRight > 0 && tidLeft != tidRight)
+
+        coord.assignProfile(tidLeft, "alice", "Alice", 0.94)
+        coord.assignProfile(tidRight, "bob", "Bob", 0.91)
+
+        val tw = VitalsConstants.DEFAULT_TORSO_WIDTH
+        val th = VitalsConstants.DEFAULT_TORSO_HEIGHT
+        val leftPatch = FloatArray(tw * th)
+        val rightPatch = FloatArray(tw * th)
+        for (i in 0 until 540) {
+            val tMs = i * (1000.0 / 30.0)
+            val tSec = tMs / 1000.0
+            val pL = 2.0 * sin(2.0 * PI * (72.0 / 60.0) * tSec)
+            val pR = 2.0 * sin(2.0 * PI * (60.0 / 60.0) * tSec)
+            val dyL = 1.4 * sin(2.0 * PI * (16.0 / 60.0) * tSec)
+            val dyR = 1.4 * sin(2.0 * PI * (12.0 / 60.0) * tSec)
+            for (py in 0 until th) {
+                val vL = (0.5 + 0.25 * sin(2.0 * PI * (py - dyL) / 12.0)).toFloat().coerceIn(0f, 1f)
+                val vR = (0.5 + 0.25 * sin(2.0 * PI * (py - dyR) / 12.0)).toFloat().coerceIn(0f, 1f)
+                val off = py * tw
+                for (px in 0 until tw) {
+                    leftPatch[off + px] = vL
+                    rightPatch[off + px] = vR
+                }
+            }
+            coord.pushPersonFrame(
+                tidLeft, tMs, geoms[0].faceBox, geoms[0].torsoBox,
+                doubleArrayOf(180.0 + 0.4 * pL, 140.0 + pL, 120.0 + 0.2 * pL), leftPatch
+            )
+            coord.pushPersonFrame(
+                tidRight, tMs, geoms[1].faceBox, geoms[1].torsoBox,
+                doubleArrayOf(180.0 + 0.4 * pR, 140.0 + pR, 120.0 + 0.2 * pR), rightPatch
+            )
+        }
+        val multi = coord.snapshot(forceRecompute = true)
+        assertEquals(2, multi.people.size)
+        assertEquals("Alice", multi.people[0].profileName)
+        assertEquals("Bob", multi.people[1].profileName)
+        assertTrue(abs((multi.people[0].heartRate?.bpm ?: 0.0) - 72.0) <= 1.5)
+        assertTrue(abs((multi.people[0].respRate?.breathsPerMin ?: 0.0) - 16.0) <= 1.0)
+        assertTrue(abs((multi.people[1].heartRate?.bpm ?: 0.0) - 60.0) <= 1.5)
+        assertTrue(abs((multi.people[1].respRate?.breathsPerMin ?: 0.0) - 12.0) <= 1.0)
     }
 }

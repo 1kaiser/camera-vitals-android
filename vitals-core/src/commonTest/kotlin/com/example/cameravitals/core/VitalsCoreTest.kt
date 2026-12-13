@@ -631,4 +631,77 @@ class VitalsCoreTest {
         snap = advisor.update(tMs, true, 14.0, 0.82, breaths + 1, BreathPhase.INHALE, 4.2, false)
         assertTrue(snap.status != BreakCoachStatus.SUGGESTED && snap.reason == BreakTriggerReason.NONE, "Expected no stale suggestion on return, got $snap")
     }
+
+    @Test
+    fun multiPersonCoordinatorSeparatesTwoSimultaneousSubjects() {
+        val fLeft = TrackedBox(0.16f, 0.14f, 0.20f, 0.22f)
+        val fRight = TrackedBox(0.64f, 0.14f, 0.20f, 0.22f)
+        val geoms = MultiPersonGeometryHelper.computeNonOverlappingBoxes(listOf(fRight, fLeft))
+        assertTrue(geoms.size == 2, "Expected 2 sorted geometries")
+        val g1 = geoms[0]
+        val g2 = geoms[1]
+        assertTrue(g1.faceBox.x < g2.faceBox.x, "Geometries must be sorted left-to-right")
+        assertTrue(
+            g1.torsoBox.x + g1.torsoBox.w < g2.torsoBox.x,
+            "Adjacent torso ROIs must not overlap: left=${g1.torsoBox}, right=${g2.torsoBox}"
+        )
+
+        val multi = MultiPersonVitalsCoordinator(
+            maxPeople = 4,
+            targetDurationSec = 18.0,
+            torsoWidth = 24,
+            torsoHeight = 24
+        )
+        multi.setMode(MeasurementMode.DUAL_WEBCAM_RPPG_RR)
+        val patch1 = FloatArray(24 * 24)
+        val patch2 = FloatArray(24 * 24)
+        var t1 = -1
+        var t2 = -1
+
+        for (i in 0 until 540) {
+            val tMs = i * (1000.0 / 30.0)
+            val tSec = tMs / 1000.0
+            val used = HashSet<Int>()
+            t1 = multi.matchOrCreateTrack(tMs, g1.faceBox, g1.torsoBox, used)
+            used.add(t1)
+            t2 = multi.matchOrCreateTrack(tMs, g2.faceBox, g2.torsoBox, used)
+            assertTrue(t1 != t2 && t1 > 0 && t2 > 0, "Expected distinct track IDs: t1=$t1 t2=$t2")
+
+            val p1 = sin(2.0 * kotlin.math.PI * (72.0 / 60.0) * tSec)
+            val rgb1 = doubleArrayOf(175.0 + 0.25 * p1, 132.0 + 0.85 * p1, 112.0 + 0.18 * p1)
+            val dy1 = 1.4 * sin(2.0 * kotlin.math.PI * (16.0 / 60.0) * tSec)
+            for (y in 0 until 24) {
+                val ys = y - dy1
+                val v = (0.5 + 0.28 * sin(2.0 * kotlin.math.PI * ys / 8.0)).toFloat().coerceIn(0f, 1f)
+                val rowOff = y * 24
+                for (x in 0 until 24) patch1[rowOff + x] = v
+            }
+            multi.pushPersonFrame(t1, tMs, g1.faceBox, g1.torsoBox, rgb1, patch1)
+
+            val p2 = sin(2.0 * kotlin.math.PI * (60.0 / 60.0) * tSec)
+            val rgb2 = doubleArrayOf(175.0 + 0.25 * p2, 132.0 + 0.85 * p2, 112.0 + 0.18 * p2)
+            val dy2 = 1.4 * sin(2.0 * kotlin.math.PI * (12.0 / 60.0) * tSec)
+            for (y in 0 until 24) {
+                val ys = y - dy2
+                val v = (0.5 + 0.28 * sin(2.0 * kotlin.math.PI * ys / 8.0)).toFloat().coerceIn(0f, 1f)
+                val rowOff = y * 24
+                for (x in 0 until 24) patch2[rowOff + x] = v
+            }
+            multi.pushPersonFrame(t2, tMs, g2.faceBox, g2.torsoBox, rgb2, patch2)
+        }
+
+        multi.assignProfile(t1, "alice_1", "Alice", 0.94)
+        multi.assignProfile(t2, "bob_1", "Bob", 0.91)
+        val snap = multi.snapshot(forceRecompute = true)
+        assertTrue(snap.people.size == 2, "Expected 2 tracked people, got ${snap.people.size}")
+
+        val alice = snap.people[0]
+        val bob = snap.people[1]
+        assertTrue(alice.profileName == "Alice" && bob.profileName == "Bob")
+        assertTrue(abs((alice.heartRate?.bpm ?: 0.0) - 72.0) <= 1.5, "Expected Alice HR ~72, got ${alice.heartRate?.bpm}")
+        assertTrue(abs((alice.respRate?.breathsPerMin ?: 0.0) - 16.0) <= 0.8, "Expected Alice RR ~16, got ${alice.respRate?.breathsPerMin}")
+        assertTrue(abs((bob.heartRate?.bpm ?: 0.0) - 60.0) <= 1.5, "Expected Bob HR ~60, got ${bob.heartRate?.bpm}")
+        assertTrue(abs((bob.respRate?.breathsPerMin ?: 0.0) - 12.0) <= 0.8, "Expected Bob RR ~12, got ${bob.respRate?.breathsPerMin}")
+        assertTrue((alice.respRate?.breathCount ?: 0) >= 3 && (bob.respRate?.breathCount ?: 0) >= 2)
+    }
 }

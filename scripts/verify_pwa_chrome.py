@@ -98,6 +98,72 @@ def generate_synthetic_y4m(out_path: Path, width: int = 640, height: int = 480, 
             f.write(v_sub.tobytes())
 
 
+def generate_two_person_y4m(out_path: Path, width: int = 640, height: int = 480, fps: int = 30, duration_s: int = 16):
+    """Generates a deterministic 2-person YUV420p .y4m video (left 72 BPM / 16 br/min, right 60 BPM / 12 br/min)."""
+    n_frames = fps * duration_s
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+
+    l_face = (xx >= 90) & (xx <= 210) & (yy >= 55) & (yy <= 175)
+    r_face = (xx >= 430) & (xx <= 550) & (yy >= 55) & (yy <= 175)
+    l_torso = (xx >= 50) & (xx <= 290) & (yy >= 205) & (yy <= 455)
+    r_torso = (xx >= 350) & (xx <= 590) & (yy >= 205) & (yy <= 455)
+
+    base_y = np.full((height, width), 32.0, dtype=np.float32)
+    base_u = np.full((height, width), 128.0, dtype=np.float32)
+    base_v = np.full((height, width), 128.0, dtype=np.float32)
+    for fmask in (l_face, r_face):
+        base_y[fmask] = 162.0
+        base_u[fmask] = 109.0
+        base_v[fmask] = 149.0
+
+    l_tx, l_ty = xx[l_torso], yy[l_torso]
+    r_tx, r_ty = xx[r_torso], yy[r_torso]
+
+    with open(out_path, "wb") as f:
+        f.write(f"YUV4MPEG2 W{width} H{height} F{fps}:1 Ip A1:1 C420jpeg\n".encode("ascii"))
+        for i in range(n_frames):
+            t = i / float(fps)
+            y_plane = base_y.copy()
+            u_plane = base_u.copy()
+            v_plane = base_v.copy()
+
+            p_l = np.sin(2.0 * np.pi * (72.0 / 60.0) * t)
+            y_plane[l_face] += 1.85 * p_l
+            u_plane[l_face] -= 0.68 * p_l
+            v_plane[l_face] -= 0.74 * p_l
+
+            p_r = np.sin(2.0 * np.pi * (60.0 / 60.0) * t)
+            y_plane[r_face] += 1.85 * p_r
+            u_plane[r_face] -= 0.68 * p_r
+            v_plane[r_face] -= 0.74 * p_r
+
+            dy_l = 1.8 * np.sin(2.0 * np.pi * (16.0 / 60.0) * t)
+            ys_l = l_ty - dy_l
+            y_plane[l_torso] = np.clip(
+                130.0 + 42.0 * np.sin(2.0 * np.pi * ys_l / 22.0) + 28.0 * np.cos(2.0 * np.pi * l_tx / 28.0),
+                16.0, 235.0
+            )
+            u_plane[l_torso] = 142.0
+            v_plane[l_torso] = 114.0
+
+            dy_r = 1.8 * np.sin(2.0 * np.pi * (12.0 / 60.0) * t)
+            ys_r = r_ty - dy_r
+            y_plane[r_torso] = np.clip(
+                130.0 + 42.0 * np.sin(2.0 * np.pi * ys_r / 22.0) + 28.0 * np.cos(2.0 * np.pi * r_tx / 28.0),
+                16.0, 235.0
+            )
+            u_plane[r_torso] = 142.0
+            v_plane[r_torso] = 114.0
+
+            y_u8 = np.clip(np.rint(y_plane), 0, 255).astype(np.uint8)
+            u_sub = np.clip(np.rint(u_plane.reshape(height // 2, 2, width // 2, 2).mean(axis=(1, 3))), 0, 255).astype(np.uint8)
+            v_sub = np.clip(np.rint(v_plane.reshape(height // 2, 2, width // 2, 2).mean(axis=(1, 3))), 0, 255).astype(np.uint8)
+            f.write(b"FRAME\n")
+            f.write(y_u8.tobytes())
+            f.write(u_sub.tobytes())
+            f.write(v_sub.tobytes())
+
+
 class SimpleCdpClient:
     """Minimal RFC 6455 WebSocket client for headless Chrome CDP."""
 
@@ -489,11 +555,112 @@ def main():
                 chrome_proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 chrome_proc.kill()
+        verify_two_person_chrome(url)
         httpd.shutdown()
         httpd.server_close()
         shutil.rmtree(chrome_profile, ignore_errors=True)
         if y4m_path.exists():
             y4m_path.unlink()
+
+
+def verify_two_person_chrome(url: str):
+    two_y4m = Path("/tmp/synthetic_two_people.y4m")
+    two_profile = Path("/tmp/camera_vitals_pwa_verify_2p")
+    shutil.rmtree(two_profile, ignore_errors=True)
+    two_profile.mkdir(parents=True, exist_ok=True)
+    generate_two_person_y4m(two_y4m, duration_s=17)
+
+    chrome_proc2 = None
+    cdp2 = None
+    try:
+        cdp_port2 = CDP_PORT + 1
+        cmd2 = [
+            CHROME_BIN,
+            "--headless=new",
+            f"--user-data-dir={two_profile}",
+            f"--remote-debugging-port={cdp_port2}",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--disable-dev-shm-usage",
+            "--disable-extensions",
+            "--disable-component-update",
+            "--disable-background-networking",
+            "--disable-sync",
+            "--no-proxy-server",
+            "--window-size=1280,800",
+            "--use-fake-ui-for-media-stream",
+            "--use-fake-device-for-media-stream",
+            f"--use-file-for-fake-video-capture={two_y4m}",
+            "--autoplay-policy=no-user-gesture-required",
+            url,
+        ]
+        chrome_proc2 = subprocess.Popen(cmd2, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws_url = None
+        for _ in range(40):
+            try:
+                with opener.open(f"http://127.0.0.1:{cdp_port2}/json/list", timeout=1.0) as r:
+                    pages = json.loads(r.read().decode("utf-8"))
+                for p in pages:
+                    if p.get("type") == "page" and "webSocketDebuggerUrl" in p:
+                        ws_url = p["webSocketDebuggerUrl"]
+                        break
+                if ws_url:
+                    break
+            except Exception:
+                time.sleep(0.25)
+        assert ws_url, "Failed to obtain CDP WebSocket URL for 2-person verification"
+
+        cdp2 = SimpleCdpClient(ws_url)
+        cdp2.call("Runtime.enable")
+        cdp2.call("Page.enable")
+        cdp2.call("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+
+        st2 = None
+        for _ in range(25):
+            time.sleep(1.0)
+            st2 = cdp2.eval_js("window.__VITALS_DEBUG__ && window.__VITALS_DEBUG__.getState()")
+            mp = (st2 or {}).get("multiPerson") or {}
+            people = mp.get("people") or []
+            if len(people) == 2 and all(
+                (p.get("elapsedSec", 0) >= 13.5 and (p.get("heartRate") or {}).get("bpm", 0) > 0 and (p.get("respRate") or {}).get("breathsPerMin", 0) > 0)
+                for p in people
+            ):
+                break
+
+        mp = (st2 or {}).get("multiPerson") or {}
+        people = mp.get("people") or []
+        assert len(people) == 2, f"Expected 2 simultaneous people in PWA, got {mp}"
+        p_left, p_right = people[0], people[1]
+        l_hr = p_left["heartRate"]["bpm"]
+        l_rr = p_left["respRate"]["breathsPerMin"]
+        r_hr = p_right["heartRate"]["bpm"]
+        r_rr = p_right["respRate"]["breathsPerMin"]
+        assert abs(l_hr - 72.0) <= 3.0, f"Left person HR mismatch: {l_hr}"
+        assert abs(l_rr - 16.0) <= 1.5, f"Left person RR mismatch: {l_rr}"
+        assert abs(r_hr - 60.0) <= 3.0, f"Right person HR mismatch: {r_hr}"
+        assert abs(r_rr - 12.0) <= 1.5, f"Right person RR mismatch: {r_rr}"
+
+        card_info = cdp2.eval_js(
+            "({ visible: !document.getElementById('multiPersonCard').classList.contains('hidden'), count: document.querySelectorAll('#multiPersonGrid .multi-person-item').length })"
+        )
+        assert card_info["visible"] and card_info["count"] == 2, f"Expected #multiPersonCard visible with 2 items, got {card_info}"
+        print(
+            f"7. Multi-Person PWA E2E verified: Left=(HR={l_hr:.1f} BPM, RR={l_rr:.1f} br/min), "
+            f"Right=(HR={r_hr:.1f} BPM, RR={r_rr:.1f} br/min), #multiPersonCard items={card_info['count']}"
+        )
+    finally:
+        if cdp2:
+            cdp2.close()
+        if chrome_proc2:
+            chrome_proc2.terminate()
+            try:
+                chrome_proc2.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                chrome_proc2.kill()
+        shutil.rmtree(two_profile, ignore_errors=True)
+        if two_y4m.exists():
+            two_y4m.unlink()
 
 
 if __name__ == "__main__":

@@ -89,6 +89,64 @@ def write_synthetic_y4m(out_path: Path, width: int = 640, height: int = 480, fps
             f.write(v_sub.tobytes())
 
 
+def write_two_person_y4m(out_path: Path, width: int = 640, height: int = 480, fps: int = 30, duration_s: int = 16) -> None:
+    n_frames = fps * duration_s
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+    l_face = (xx >= 90) & (xx <= 210) & (yy >= 55) & (yy <= 175)
+    r_face = (xx >= 430) & (xx <= 550) & (yy >= 55) & (yy <= 175)
+    l_torso = (xx >= 50) & (xx <= 290) & (yy >= 205) & (yy <= 455)
+    r_torso = (xx >= 350) & (xx <= 590) & (yy >= 205) & (yy <= 455)
+
+    base_y = np.full((height, width), 32.0, dtype=np.float32)
+    base_u = np.full((height, width), 128.0, dtype=np.float32)
+    base_v = np.full((height, width), 128.0, dtype=np.float32)
+    for fmask in (l_face, r_face):
+        base_y[fmask] = 162.0
+        base_u[fmask] = 109.0
+        base_v[fmask] = 149.0
+
+    l_tx, l_ty = xx[l_torso], yy[l_torso]
+    r_tx, r_ty = xx[r_torso], yy[r_torso]
+
+    with open(out_path, "wb") as f:
+        f.write(f"YUV4MPEG2 W{width} H{height} F{fps}:1 Ip A1:1 C420jpeg\n".encode("ascii"))
+        for i in range(n_frames):
+            t = i / float(fps)
+            y_plane = base_y.copy()
+            u_plane = base_u.copy()
+            v_plane = base_v.copy()
+
+            p_l = math.sin(2.0 * math.pi * (72.0 / 60.0) * t)
+            y_plane[l_face] += 1.85 * p_l
+            u_plane[l_face] -= 0.68 * p_l
+            v_plane[l_face] -= 0.74 * p_l
+
+            p_r = math.sin(2.0 * math.pi * (60.0 / 60.0) * t)
+            y_plane[r_face] += 1.85 * p_r
+            u_plane[r_face] -= 0.68 * p_r
+            v_plane[r_face] -= 0.74 * p_r
+
+            dy_l = 1.8 * math.sin(2.0 * math.pi * (16.0 / 60.0) * t)
+            ys_l = l_ty - dy_l
+            y_plane[l_torso] = np.clip(130.0 + 42.0 * np.sin(2.0 * np.pi * ys_l / 22.0) + 28.0 * np.cos(2.0 * np.pi * l_tx / 28.0), 16.0, 235.0)
+            u_plane[l_torso] = 142.0
+            v_plane[l_torso] = 114.0
+
+            dy_r = 1.8 * math.sin(2.0 * math.pi * (12.0 / 60.0) * t)
+            ys_r = r_ty - dy_r
+            y_plane[r_torso] = np.clip(130.0 + 42.0 * np.sin(2.0 * np.pi * ys_r / 22.0) + 28.0 * np.cos(2.0 * np.pi * r_tx / 28.0), 16.0, 235.0)
+            u_plane[r_torso] = 142.0
+            v_plane[r_torso] = 114.0
+
+            y_u8 = np.clip(np.rint(y_plane), 0, 255).astype(np.uint8)
+            u_sub = np.clip(np.rint(u_plane.reshape(height // 2, 2, width // 2, 2).mean(axis=(1, 3))), 0, 255).astype(np.uint8)
+            v_sub = np.clip(np.rint(v_plane.reshape(height // 2, 2, width // 2, 2).mean(axis=(1, 3))), 0, 255).astype(np.uint8)
+            f.write(b"FRAME\n")
+            f.write(y_u8.tobytes())
+            f.write(u_sub.tobytes())
+            f.write(v_sub.tobytes())
+
+
 def test_habit_store(tmp_dir: Path) -> None:
     store = HabitStore(tmp_dir / "habits.db")
     try:
@@ -297,6 +355,61 @@ def test_daemon_video_and_http(tmp_dir: Path) -> None:
         server.server_close()
 
 
+def test_two_person_daemon_video(tmp_dir: Path) -> None:
+    y4m_path = tmp_dir / "synthetic_linux_two_people.y4m"
+    write_two_person_y4m(y4m_path, duration_s=16)
+    db_path = tmp_dir / "daemon_2p_test.db"
+    status_file = tmp_dir / "live_status_2p.json"
+
+    service = VitalsHabitService(
+        db_path=db_path,
+        video_file=y4m_path,
+        profile_id="guest",
+        status_path=status_file,
+    )
+    server = create_http_server("127.0.0.1", 0, service, DEFAULT_WEB_DIR)
+    port = server.server_address[1]
+    srv_thread = threading.Thread(target=server.serve_forever, daemon=True)
+    srv_thread.start()
+    service.start()
+
+    try:
+        status = None
+        for _ in range(90):
+            with NO_PROXY_OPENER.open(f"http://127.0.0.1:{port}/api/status", timeout=2.0) as r:
+                status = json.loads(r.read().decode("utf-8"))
+            mp = status.get("multiPerson") or {}
+            people = mp.get("people") or []
+            if len(people) == 2 and all(
+                p.get("elapsedSec", 0.0) >= 13.5
+                and (p.get("heartRate") or {}).get("bpm", 0.0) > 0
+                and (p.get("respRate") or {}).get("breathsPerMin", 0.0) > 0
+                for p in people
+            ):
+                break
+            time.sleep(0.25)
+
+        assert status is not None and status.get("multiPerson"), f"Missing multiPerson in /api/status: {status}"
+        people = status["multiPerson"]["people"]
+        assert len(people) == 2, f"Expected 2 people in Linux daemon, got {status['multiPerson']}"
+        l_hr = people[0]["heartRate"]["bpm"]
+        l_rr = people[0]["respRate"]["breathsPerMin"]
+        r_hr = people[1]["heartRate"]["bpm"]
+        r_rr = people[1]["respRate"]["breathsPerMin"]
+        assert abs(l_hr - 72.0) <= 3.0, f"Daemon 2P left HR mismatch: {l_hr}"
+        assert abs(l_rr - 16.0) <= 1.5, f"Daemon 2P left RR mismatch: {l_rr}"
+        assert abs(r_hr - 60.0) <= 3.0, f"Daemon 2P right HR mismatch: {r_hr}"
+        assert abs(r_rr - 12.0) <= 1.5, f"Daemon 2P right RR mismatch: {r_rr}"
+        print(
+            f"4. Linux 2-Person Daemon test PASSED (Left HR={l_hr:.1f} RR={l_rr:.1f}, "
+            f"Right HR={r_hr:.1f} RR={r_rr:.1f})"
+        )
+    finally:
+        service.stop()
+        server.shutdown()
+        server.server_close()
+
+
 def test_gnome_extension_files() -> None:
     ext_dir = THIS_DIR / "gnome-extension" / "camera-vitals-habit@1kaiser"
     meta = json.loads((ext_dir / "metadata.json").read_text())
@@ -317,6 +430,7 @@ def main() -> int:
         test_habit_store(tmp_dir)
         test_node_core_runner()
         test_daemon_video_and_http(tmp_dir)
+        test_two_person_daemon_video(tmp_dir)
         test_gnome_extension_files()
     print("PASS! All Linux Taskbar Habit Tracker unit & integration tests succeeded.")
     return 0

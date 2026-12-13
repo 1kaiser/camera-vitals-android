@@ -2,6 +2,7 @@ let api = null;
 let backendName = 'uninitialized';
 let lastBreakEvalMs = -1;
 let lastBreakCoach = null;
+let hadMultiPerson = false;
 
 function parseBreakJson(jsonStr) {
   if (!jsonStr) return lastBreakCoach;
@@ -85,6 +86,15 @@ self.onmessage = async (ev) => {
         lastBreakEvalMs = -1;
         parseBreakJson(api.resetBreakAdvisor(msg.seedBaselineRr ?? 0.0, msg.seedBaselineHr ?? 0.0));
       }
+      if (typeof api.initMultiPersonSession === 'function') {
+        api.initMultiPersonSession(
+          msg.mode || 'dual_rppg',
+          msg.targetDurationSec ?? 30,
+          msg.torsoWidth ?? 80,
+          msg.torsoHeight ?? 96,
+          4
+        );
+      }
       self.postMessage({ type: 'ready', backend, breakCoach: lastBreakCoach });
       return;
     }
@@ -101,6 +111,15 @@ self.onmessage = async (ev) => {
         lastBreakEvalMs = -1;
         parseBreakJson(api.resetBreakAdvisor(msg.seedBaselineRr ?? 0.0, msg.seedBaselineHr ?? 0.0));
       }
+      if (typeof api.initMultiPersonSession === 'function') {
+        api.initMultiPersonSession(
+          msg.mode || 'dual_rppg',
+          msg.targetDurationSec ?? 30,
+          msg.torsoWidth ?? 80,
+          msg.torsoHeight ?? 96,
+          4
+        );
+      }
     }
 
     if (msg.type === 'init') {
@@ -110,13 +129,34 @@ self.onmessage = async (ev) => {
         msg.torsoWidth ?? 80,
         msg.torsoHeight ?? 96
       );
+      if (typeof api.initMultiPersonSession === 'function') {
+        api.initMultiPersonSession(
+          msg.mode || 'dual_rppg',
+          msg.targetDurationSec ?? 30,
+          msg.torsoWidth ?? 80,
+          msg.torsoHeight ?? 96,
+          4
+        );
+      }
+      hadMultiPerson = false;
       self.postMessage({ type: 'initialized', backend: backendName });
       return;
     }
 
     if (msg.type === 'reset') {
       api.resetVitalsSession();
+      if (typeof api.resetMultiPersonSession === 'function') {
+        api.resetMultiPersonSession();
+      }
+      hadMultiPerson = false;
       self.postMessage({ type: 'reset_done' });
+      return;
+    }
+
+    if (msg.type === 'assign_person_profile') {
+      if (typeof api.assignMultiPersonProfile === 'function' && msg.trackId > 0) {
+        api.assignMultiPersonProfile(msg.trackId, msg.profileId || 'guest', msg.profileName || '', msg.matchConfidence ?? 0.0);
+      }
       return;
     }
 
@@ -194,6 +234,8 @@ self.onmessage = async (ev) => {
         type: 'profile_descriptor',
         requestId: msg.requestId || 0,
         purpose: msg.purpose || 'match',
+        slotIndex: msg.slotIndex ?? -1,
+        trackId: msg.trackId ?? -1,
         name: msg.name || '',
         avatarDataUrl: msg.avatarDataUrl || '',
         descriptorCsv,
@@ -251,6 +293,51 @@ self.onmessage = async (ev) => {
       }
     }
 
+    let multiPerson = null;
+    if (
+      (msg.type === 'dual_frame' || msg.type === 'resp_frame') &&
+      Array.isArray(msg.multiPeople) &&
+      msg.multiPeople.length >= 2 &&
+      typeof api.matchOrCreatePersonTrack === 'function'
+    ) {
+      const usedIds = [];
+      for (const p of msg.multiPeople) {
+        const fb = p.faceBox;
+        const tb = p.torsoBox;
+        const tid = api.matchOrCreatePersonTrack(
+          msg.timestampMs,
+          fb.x, fb.y, fb.w, fb.h,
+          tb.x, tb.y, tb.w, tb.h,
+          usedIds.join(',')
+        );
+        if (tid > 0) {
+          usedIds.push(tid);
+          const lumaStr = p.torsoLuma ? uint8ToLatin1(new Uint8Array(p.torsoLuma)) : '';
+          const rgb = p.faceRgb;
+          api.pushMultiPersonFrameLatin1(
+            tid,
+            msg.timestampMs,
+            fb.x, fb.y, fb.w, fb.h,
+            tb.x, tb.y, tb.w, tb.h,
+            Boolean(rgb && rgb.length >= 3),
+            rgb?.[0] || 0.0,
+            rgb?.[1] || 0.0,
+            rgb?.[2] || 0.0,
+            lumaStr,
+            Boolean(msg.motionGated)
+          );
+        }
+      }
+      api.pruneMultiPersonTracks(msg.timestampMs);
+      multiPerson = JSON.parse(api.getMultiPersonSnapshotJson(Boolean(msg.forceRecompute)));
+      hadMultiPerson = true;
+    } else if (hadMultiPerson && (msg.type === 'dual_frame' || msg.type === 'resp_frame')) {
+      if (typeof api.pruneMultiPersonTracks === 'function') {
+        api.pruneMultiPersonTracks(msg.timestampMs + 5000.0);
+      }
+      hadMultiPerson = false;
+    }
+
     const jsonStr = api.getVitalsSnapshotJson(Boolean(msg.forceRecompute));
     const snap = JSON.parse(jsonStr);
     const breakCoach = updateBreakFromSnapshot(snap, msg);
@@ -260,6 +347,7 @@ self.onmessage = async (ev) => {
       backend: backendName,
       computeMs,
       snapshot: snap,
+      multiPerson,
       breakCoach,
     });
   } catch (err) {

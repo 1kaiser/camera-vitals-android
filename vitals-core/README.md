@@ -24,6 +24,7 @@ Zero-dependency Kotlin Multiplatform module compiling identically to **JVM** (`:
 | [HeadPoseMath.kt](src/commonMain/kotlin/com/example/cameravitals/core/HeadPoseMath.kt) | 4x4 transformation matrix & landmark 3D head pose solver (`Yaw`/`Pitch`/`Roll`), angular velocity motion gate (`>50°/s`), active camera-facing cheek ROI selection (`|yaw|>12°`), roll/chin-compensated chest sternum placement, and steep-pose profile freeze (`|yaw|>26°` or `|pitch|>22°`) |
 | [BreakAdvisorEngine.kt](src/commonMain/kotlin/com/example/cameravitals/core/BreakAdvisorEngine.kt) | Strict-physiological desktop/mobile Break Coach (`CALIBRATING`/`MONITORING`/`SUGGESTED`/`PACING`/`SNOOZED`/`AWAY`/`COOLDOWN`): personal baseline (`90s`), `SCREEN_APNEA` & sustained `ELEVATED_RR_DRIFT` triggers with zero fixed time cap, `>=60s` away auto-reset, and live `BreathPhase`-synced 60s guided breathing pacer |
 | [VitalsSessionCoordinator.kt](src/commonMain/kotlin/com/example/cameravitals/core/VitalsSessionCoordinator.kt) | Time-throttled (`>= 250 ms`) HR/RR recomputation, simultaneous Finger PPG + Thermal/Concurrent Chest RR routing, `boxDyPatchPx`/`motionGated`, and JSON serializer |
+| [MultiPersonVitalsCoordinator.kt](src/commonMain/kotlin/com/example/cameravitals/core/MultiPersonVitalsCoordinator.kt) | Simultaneous multi-person segmentation geometry (`MultiPersonGeometryHelper.computeNonOverlappingBoxes`, neighbor-midpoint torso clamping) and up-to-4 independent track DSP + `FaceProfileMatcher` slots (`MultiPersonVitalsCoordinator`) |
 
 ## Web Export Bridge (`src/webMain/kotlin/com/example/cameravitals/core/JsVitalsBridge.kt`)
 Exposes top-level `@JsExport` primitives across both `wasmJs` and `js(IR)`:
@@ -36,10 +37,11 @@ Exposes top-level `@JsExport` primitives across both `wasmJs` and `js(IR)`:
 - `extractFaceDescriptorCsv(rgbLatin1)` & `matchFaceDescriptorJson(queryCsv, profilesPipeCsv, minScore, minMargin)`
 - `evalHeadPoseFromMatrixJson(matrixCsv, mirrorHorizontal)`
 - `resetBreakAdvisor(...)`, `updateBreakAdvisorJson(...)`, `snoozeBreakAdvisorJson(...)`, `dismissBreakAdvisorJson(...)`, `startBreakPacerJson(...)`, `stopBreakPacerJson()`, `getBreakAdvisorJson()`
+- `initMultiPersonSession(...)`, `resetMultiPersonSession()`, `matchOrCreatePersonTrack(...)`, `pushMultiPersonFrameLatin1(...)`, `assignMultiPersonProfile(...)`, `pruneMultiPersonTracks(ts)`, `getMultiPersonSnapshotJson(forceRecompute)`
 - `getVitalsSnapshotJson(forceRecompute)`
 
 ## Tests
 ```bash
 ./gradlew --max-workers=3 :vitals-core:jvmTest :vitals-core:wasmJsNodeTest :vitals-core:jsNodeTest
 ```
-All 14 synthetic tests in [VitalsCoreTest.kt](src/commonTest/kotlin/com/example/cameravitals/core/VitalsCoreTest.kt) (jittery-FPS Finger PPG, drifting-light Facial rPPG, `80x96` Torso RR + breath counter, Thermal RR w/ NUC jump + breath counter, static/uncovered gating, moving-head `ThermalFaceTracker`, `FaceProfileMatcher` illumination invariance, `HeadPoseMath` 3D matrix/landmark decomposition + cheek/roll/omega gating, `CONCURRENT_BACK_PPG_FRONT_RR` simultaneous estimation, and 3 `BreakAdvisorEngine` strict-physiological suites) pass identically on JVM, WasmJS, and JS.
+All 15 synthetic tests in [VitalsCoreTest.kt](src/commonTest/kotlin/com/example/cameravitals/core/VitalsCoreTest.kt) (including `multiPersonCoordinatorSeparatesTwoSimultaneousSubjects` separating two simultaneous `72 BPM / 16 br/min` vs `60 BPM / 12 br/min` subjects alongside all Bae et al. 2022 PPG/rPPG/Eulerian/Thermal/BreakCoach suites) pass identically on JVM, WasmJS, and JS.

@@ -100,6 +100,8 @@ class FaceTorsoTracker:
         self._frame_idx = 0
         self._loop_start_s = time.monotonic()
         self._last_face_seen_s = self._loop_start_s
+        self._last_multi_seen_s = 0.0
+        self._detected_people: list[Dict[str, Tuple[float, float, float, float]]] = []
         self._prev_torso_cy_px: Optional[float] = None
         self._prev_track_ts_ms: Optional[float] = None
 
@@ -163,6 +165,85 @@ class FaceTorsoTracker:
             fh,
         )
 
+    def _detect_multi_skin_faces(
+        self, small_bgr: Any, max_people: int = 4
+    ) -> list[Tuple[float, float, float, float]]:
+        cv2 = self.cv2
+        np = self.np
+        sh, sw = small_bgr.shape[:2]
+        max_y = int(sh * 0.68)
+        sub = small_bgr[2:max_y, 4 : sw - 4].astype(np.float32)
+        b = sub[:, :, 0]
+        g = sub[:, :, 1]
+        r = sub[:, :, 2]
+        y_luma = 0.299 * r + 0.587 * g + 0.114 * b
+        cb = 128.0 - 0.168736 * r - 0.331264 * g + 0.5 * b
+        cr = 128.0 + 0.5 * r - 0.418688 * g - 0.081312 * b
+        mask = (
+            (y_luma > 45.0)
+            & (r > g)
+            & (cb >= 75.0)
+            & (cb <= 132.0)
+            & (cr >= 131.0)
+            & (cr <= 176.0)
+        ).astype(np.uint8)
+        num_labels, _labels, stats, _centroids = cv2.connectedComponentsWithStats(mask, connectivity=8)
+        min_area = max(14, int(sw * sh * 0.012))
+        comps: list[Tuple[int, Tuple[float, float, float, float]]] = []
+        for lbl in range(1, num_labels):
+            x, y, w, h, area = [int(v) for v in stats[lbl]]
+            if area < min_area or w < 8 or h < 8:
+                continue
+            fw = min(0.42, max(0.14, w / float(sw)))
+            fh = min(0.38, max(0.14, h / float(sh)))
+            fx = min(0.96 - fw, max(0.04, (x + 4.0) / float(sw)))
+            fy = min(0.55 - fh, max(0.03, (y + 2.0) / float(sh)))
+            comps.append((area, (fx, fy, fw, fh)))
+        comps.sort(key=lambda item: item[0], reverse=True)
+        chosen = [item[1] for item in comps[:max_people]]
+        chosen.sort(key=lambda box: box[0] + box[2] * 0.5)
+        return chosen
+
+    def _compute_non_overlapping_people(
+        self, faces: list[Tuple[float, float, float, float]]
+    ) -> list[Dict[str, Tuple[float, float, float, float]]]:
+        sorted_faces = sorted(faces, key=lambda b: b[0] + b[2] * 0.5)[:4]
+        torsos: list[Tuple[float, float, float, float]] = []
+        for fx, fy, fw, fh in sorted_faces:
+            tw = min(0.88, max(0.36, 2.5 * fw))
+            th = min(0.58, max(0.30, 1.4 * fh))
+            tx = min(0.96 - tw, max(0.04, fx + fw * 0.5 - tw * 0.5))
+            ty = min(0.97 - th, max(fy + fh * 0.92, fy + fh + 0.03))
+            torsos.append((tx, ty, tw, th))
+
+        for i in range(len(sorted_faces) - 1):
+            fx_l, _, fw_l, _ = sorted_faces[i]
+            fx_r, _, fw_r, _ = sorted_faces[i + 1]
+            cx_l = fx_l + fw_l * 0.5
+            cx_r = fx_r + fw_r * 0.5
+            mid_x = min(0.85, max(0.15, 0.5 * (cx_l + cx_r)))
+
+            tl_x, tl_y, tl_w, tl_h = torsos[i]
+            max_right_l = min(0.96, max(0.14, mid_x - 0.01))
+            lx0 = min(max_right_l - 0.12, max(0.02, tl_x))
+            lx1 = min(tl_x + tl_w, max_right_l)
+            if lx1 - lx0 < 0.12:
+                lx0 = max(0.02, lx1 - 0.12)
+                lx1 = min(0.98, max(lx1, lx0 + 0.12))
+            torsos[i] = (lx0, tl_y, max(0.10, lx1 - lx0), tl_h)
+
+            tr_x, tr_y, tr_w, tr_h = torsos[i + 1]
+            min_left_r = min(0.86, max(0.04, mid_x + 0.01))
+            rx1_orig = min(0.98, max(0.14, tr_x + tr_w))
+            rx0 = min(0.86, max(0.02, max(tr_x, min_left_r)))
+            rx1 = rx1_orig
+            if rx1 - rx0 < 0.12:
+                rx1 = min(0.98, rx0 + 0.12)
+                rx0 = min(rx0, rx1 - 0.12)
+            torsos[i + 1] = (rx0, tr_y, max(0.10, rx1 - rx0), tr_h)
+
+        return [{"faceBox": sorted_faces[i], "torsoBox": torsos[i]} for i in range(len(sorted_faces))]
+
     def process_frame(
         self,
         bgr: Any,
@@ -178,17 +259,36 @@ class FaceTorsoTracker:
         small = cv2.resize(bgr, (160, 120), interpolation=cv2.INTER_AREA)
         if self._frame_idx % 2 == 1:
             detected = None
+            all_detected: list[Tuple[float, float, float, float]] = []
             if self._cascade is not None:
                 gray_small = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
                 faces = self._cascade.detectMultiScale(gray_small, scaleFactor=1.15, minNeighbors=3, minSize=(22, 22))
                 if len(faces) > 0:
-                    fx, fy, fw, fh = max(faces, key=lambda item: item[2] * item[3])
-                    detected = (fx / 160.0, fy / 120.0, fw / 160.0, fh / 120.0)
-            if detected is None:
-                detected = self._detect_skin_face(small)
+                    all_detected = sorted(
+                        [(fx / 160.0, fy / 120.0, fw / 160.0, fh / 120.0) for (fx, fy, fw, fh) in faces],
+                        key=lambda b: b[2] * b[3],
+                        reverse=True,
+                    )[:4]
+                    detected = all_detected[0]
+            if not all_detected:
+                skin_multi = self._detect_multi_skin_faces(small, max_people=4)
+                if len(skin_multi) >= 2:
+                    all_detected = skin_multi
+                    detected = max(skin_multi, key=lambda b: b[2] * b[3])
+                else:
+                    detected = self._detect_skin_face(small)
+                    if detected is not None:
+                        all_detected = [detected]
             if detected is not None:
                 self._last_face_seen_s = now_s
                 self._apply_face_box(*detected)
+            if len(all_detected) >= 2:
+                self._last_multi_seen_s = now_s
+                self._detected_people = self._compute_non_overlapping_people(all_detected)
+            elif len(all_detected) == 1 or (now_s - self._last_multi_seen_s > 1.5):
+                self._detected_people = []
+        elif now_s - self._last_multi_seen_s > 1.5:
+            self._detected_people = []
 
         subject_present = (now_s - self._loop_start_s < 3.5) or ((now_s - self._last_face_seen_s) <= 3.5)
 
@@ -222,12 +322,43 @@ class FaceTorsoTracker:
         torso_resized = cv2.resize(torso_crop, (self.TORSO_W, self.TORSO_H), interpolation=cv2.INTER_AREA)
         torso_gray = cv2.cvtColor(torso_resized, cv2.COLOR_BGR2GRAY)
 
+        multi_people_payload = None
+        if len(self._detected_people) >= 2:
+            multi_people_payload = []
+            for p in self._detected_people:
+                pfx, pfy, pfw, pfh = p["faceBox"]
+                ptx, pty, ptw, pth = p["torsoBox"]
+                pfx0 = max(0, int(pfx * 160))
+                pfy0 = max(0, int(pfy * 120))
+                pfx1 = min(160, max(pfx0 + 1, int((pfx + pfw) * 160)))
+                pfy1 = min(120, max(pfy0 + 1, int((pfy + pfh) * 120)))
+                pf_patch = small[pfy0:pfy1, pfx0:pfx1]
+                pmean_bgr = pf_patch.mean(axis=(0, 1)) if pf_patch.size > 0 else np.array([120.0, 140.0, 180.0])
+
+                psx0 = max(0, int(ptx * vw))
+                psy0 = max(0, int(pty * vh))
+                psx1 = min(vw, max(psx0 + 8, int((ptx + ptw) * vw)))
+                psy1 = min(vh, max(psy0 + 8, int((pty + pth) * vh)))
+                ptorso_crop = bgr[psy0:psy1, psx0:psx1]
+                ptorso_resized = cv2.resize(ptorso_crop, (self.TORSO_W, self.TORSO_H), interpolation=cv2.INTER_AREA)
+                ptorso_gray = cv2.cvtColor(ptorso_resized, cv2.COLOR_BGR2GRAY)
+
+                multi_people_payload.append(
+                    {
+                        "faceBox": {"x": pfx, "y": pfy, "w": pfw, "h": pfh},
+                        "torsoBox": {"x": ptx, "y": pty, "w": ptw, "h": pth},
+                        "faceRgb": [float(pmean_bgr[2]), float(pmean_bgr[1]), float(pmean_bgr[0])],
+                        "torsoLumaB64": base64.b64encode(ptorso_gray.tobytes()).decode("ascii"),
+                    }
+                )
+
         return {
             "faceRgb": face_rgb,
             "torsoLumaB64": base64.b64encode(torso_gray.tobytes()).decode("ascii"),
             "boxDyPatchPx": box_dy_patch_px,
             "motionGated": motion_gated,
             "subjectPresent": subject_present,
+            "multiPeople": multi_people_payload,
         }
 
 
@@ -265,6 +396,7 @@ class VitalsHabitService:
         self.camera_active = False
         self.source_label = "no_camera" if no_camera else (str(self.video_file) if self.video_file else f"/dev/video{camera_index}")
         self.latest_snapshot: Optional[Dict[str, Any]] = None
+        self.latest_multi_person: Optional[Dict[str, Any]] = None
         self.latest_break_coach: Optional[Dict[str, Any]] = None
         self.latest_timestamp_ms: int = int(time.time() * 1000)
         self._last_external_wall_s: float = 0.0
@@ -368,9 +500,11 @@ class VitalsHabitService:
                         "torsoLumaB64": features["torsoLumaB64"],
                         "boxDyPatchPx": features["boxDyPatchPx"],
                         "motionGated": features["motionGated"],
+                        "multiPeople": features.get("multiPeople"),
                     }
                 )
                 snap = resp.get("snapshot")
+                mp = resp.get("multiPerson")
                 bc = resp.get("breakCoach")
                 now_epoch_ms = time.time() * 1000.0
                 self.store.record_tick(now_epoch_ms, snap, bc, profile_id=self.profile_id)
@@ -378,6 +512,7 @@ class VitalsHabitService:
                 with self._state_lock:
                     if time.monotonic() - self._last_external_wall_s > 8.0:
                         self.latest_snapshot = snap
+                        self.latest_multi_person = mp
                         self.latest_break_coach = bc
                         self.latest_timestamp_ms = int(now_epoch_ms)
                     self._maybe_write_status_file_locked()
@@ -418,6 +553,7 @@ class VitalsHabitService:
             "timestampMs": self.latest_timestamp_ms,
             "profileId": self.profile_id,
             "snapshot": self.latest_snapshot,
+            "multiPerson": self.latest_multi_person,
             "breakCoach": self.latest_break_coach,
             "habitSummary": self.store.get_summary(self.profile_id),
         }
@@ -467,6 +603,7 @@ class VitalsHabitService:
     def ingest_telemetry(self, body: Dict[str, Any]) -> Dict[str, Any]:
         profile_id = str(body.get("profileId") or self.profile_id or "guest")
         snap = body.get("snapshot")
+        mp = body.get("multiPerson")
         bc = body.get("breakCoach")
         now_ms = float(body.get("timestampMs") or (time.time() * 1000.0))
         self.store.record_tick(now_ms, snap, bc, profile_id=profile_id)
@@ -474,6 +611,8 @@ class VitalsHabitService:
             self.profile_id = profile_id
             if snap is not None:
                 self.latest_snapshot = snap
+            if "multiPerson" in body:
+                self.latest_multi_person = mp
             if bc is not None:
                 self.latest_break_coach = bc
             self.latest_timestamp_ms = int(now_ms)

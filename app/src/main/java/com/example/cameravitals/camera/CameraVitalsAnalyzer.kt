@@ -9,9 +9,11 @@ import com.example.cameravitals.core.FaceProfileMatcher
 import com.example.cameravitals.core.HeadPose
 import com.example.cameravitals.core.HeadPoseMath
 import com.example.cameravitals.core.MeasurementMode
+import com.example.cameravitals.core.MultiPersonGeometryHelper
 import com.example.cameravitals.core.TrackedBox
 import com.example.cameravitals.core.VitalsConstants
 import java.nio.ByteBuffer
+import java.util.ArrayDeque
 import java.util.Arrays
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -30,6 +32,16 @@ data class NormalizedRect(
     val h: Float
 )
 
+data class DetectedPersonSample(
+    val faceBox: NormalizedRect,
+    val torsoBox: NormalizedRect,
+    val rppgFaceBox: NormalizedRect,
+    val faceRgb: DoubleArray?,
+    val torsoLuma: FloatArray,
+    val facePatchRgb32: FloatArray?,
+    val headPose: HeadPose?
+)
+
 data class AnalyzedFramePayload(
     val timestampMs: Double,
     val mode: MeasurementMode,
@@ -43,7 +55,8 @@ data class AnalyzedFramePayload(
     val headPose: HeadPose? = null,
     val chinNormX: Float? = null,
     val chinNormY: Float? = null,
-    val rppgFaceBox: NormalizedRect? = null
+    val rppgFaceBox: NormalizedRect? = null,
+    val multiPeople: List<DetectedPersonSample> = emptyList()
 )
 
 /**
@@ -280,6 +293,7 @@ class CameraVitalsAnalyzer(
     private val onAnalyzed: (AnalyzedFramePayload) -> Unit,
     private val autoTrackProvider: () -> Boolean = { true },
     private val ispFaceProvider: () -> NormalizedRect? = { null },
+    private val ispFacesProvider: () -> List<NormalizedRect> = { emptyList() },
     private val poseDetector: MediaPipeFacePoseDetector? = null
 ) : ImageAnalysis.Analyzer {
 
@@ -288,6 +302,8 @@ class CameraVitalsAnalyzer(
     private val rgbScratch = DoubleArray(3)
     private val skinXs = FloatArray(48 * 36)
     private val skinYs = FloatArray(48 * 36)
+    private val skinGrid = BooleanArray(48 * 36)
+    private val skinVisited = BooleanArray(48 * 36)
     private var frameSeq: Int = 0
     private val poseExecutor: ExecutorService? = if (poseDetector != null) {
         Executors.newSingleThreadExecutor { r ->
@@ -296,7 +312,9 @@ class CameraVitalsAnalyzer(
     } else null
     private val poseBusy = AtomicBoolean(false)
     private var posePixels: IntArray? = null
-    @Volatile private var latestPoseResult: PoseDetectionResult? = null
+    @Volatile private var latestPoseResults: List<PoseDetectionResult> = emptyList()
+    private var lastMultiSkinFaces: List<NormalizedRect> = emptyList()
+    private var lastMultiSkinWallMs: Long = 0L
     @Volatile private var closed: Boolean = false
     private var lastPoseSubmitWallMs: Long = 0L
     private var consecutivePoseMisses: Int = 0
@@ -375,12 +393,12 @@ class CameraVitalsAnalyzer(
                                 poseExecutor.execute {
                                     try {
                                         if (closed) return@execute
-                                        val poseRes = poseDetector.detectFromUprightBitmap(poseBmp, tsLong)
-                                        if (poseRes != null) {
-                                            latestPoseResult = poseRes
+                                        val poseRes = poseDetector.detectAllFromUprightBitmap(poseBmp, tsLong)
+                                        if (poseRes.isNotEmpty()) {
+                                            latestPoseResults = poseRes
                                             consecutivePoseMisses = 0
                                         } else if (++consecutivePoseMisses >= 4) {
-                                            latestPoseResult = null
+                                            latestPoseResults = emptyList()
                                         }
                                     } finally {
                                         if (!poseBmp.isRecycled) {
@@ -398,9 +416,30 @@ class CameraVitalsAnalyzer(
                         }
                     }
 
-                    val activePose = latestPoseResult
-                    val ispFace = ispFaceProvider()
-                    val detectedFace = activePose?.faceBox ?: ispFace ?: if (autoTrackProvider() && (seq % 4 == 0)) {
+                    val nowWallMs = System.currentTimeMillis()
+                    val poseList = latestPoseResults
+                    val activePose = poseList.maxByOrNull { it.faceBox.w * it.faceBox.h }
+                    val ispFaces = ispFacesProvider()
+                    val ispFace = ispFaceProvider() ?: ispFaces.maxByOrNull { it.w * it.h }
+                    val autoTrackOn = autoTrackProvider()
+                    if (autoTrackOn && poseList.size < 2 && ispFaces.size < 2 && (seq % 4 == 0)) {
+                        val skinFaces = detectMultiYCbCrSkinFaceBoxes(
+                            w, h, rot, mirror,
+                            yBuf, yRowStride, yPixStride,
+                            uBuf, uRowStride, uPixStride,
+                            vBuf, vRowStride, vPixStride
+                        )
+                        if (skinFaces.size >= 2) {
+                            lastMultiSkinFaces = skinFaces
+                            lastMultiSkinWallMs = nowWallMs
+                        } else if (nowWallMs - lastMultiSkinWallMs > 1500L) {
+                            lastMultiSkinFaces = emptyList()
+                        }
+                    } else if (nowWallMs - lastMultiSkinWallMs > 1500L) {
+                        lastMultiSkinFaces = emptyList()
+                    }
+
+                    val detectedFace = activePose?.faceBox ?: ispFace ?: if (autoTrackOn && (seq % 4 == 0)) {
                         detectYCbCrSkinFaceBox(
                             w, h, rot, mirror,
                             yBuf, yRowStride, yPixStride,
@@ -453,6 +492,91 @@ class CameraVitalsAnalyzer(
                         torsoBuffer
                     )
 
+                    val multiSamples = if (autoTrackOn) {
+                        val candidateFaces: List<TrackedBox>
+                        val candidatePoses: List<HeadPose?>
+                        val candidateChinXs: List<Float?>
+                        val candidateChinYs: List<Float?>
+                        when {
+                            poseList.size >= 2 -> {
+                                candidateFaces = poseList.map { TrackedBox(it.faceBox.x, it.faceBox.y, it.faceBox.w, it.faceBox.h) }
+                                candidatePoses = poseList.map { it.headPose }
+                                candidateChinXs = poseList.map { it.chinNormX }
+                                candidateChinYs = poseList.map { it.chinNormY }
+                            }
+                            ispFaces.size >= 2 -> {
+                                candidateFaces = ispFaces.map { TrackedBox(it.x, it.y, it.w, it.h) }
+                                candidatePoses = emptyList()
+                                candidateChinXs = emptyList()
+                                candidateChinYs = emptyList()
+                            }
+                            lastMultiSkinFaces.size >= 2 -> {
+                                candidateFaces = lastMultiSkinFaces.map { TrackedBox(it.x, it.y, it.w, it.h) }
+                                candidatePoses = emptyList()
+                                candidateChinXs = emptyList()
+                                candidateChinYs = emptyList()
+                            }
+                            else -> {
+                                candidateFaces = emptyList()
+                                candidatePoses = emptyList()
+                                candidateChinXs = emptyList()
+                                candidateChinYs = emptyList()
+                            }
+                        }
+
+                        if (candidateFaces.size >= 2) {
+                            val geoms = MultiPersonGeometryHelper.computeNonOverlappingBoxes(
+                                faces = candidateFaces,
+                                poses = candidatePoses,
+                                chinXs = candidateChinXs,
+                                chinYs = candidateChinYs,
+                                maxPeople = 4
+                            )
+                            val extractPatchesNow = (seq == 2 || (seq % 20 == 5))
+                            geoms.mapIndexed { idx, geom ->
+                                val fNorm = NormalizedRect(geom.faceBox.x, geom.faceBox.y, geom.faceBox.w, geom.faceBox.h)
+                                val tNorm = NormalizedRect(geom.torsoBox.x, geom.torsoBox.y, geom.torsoBox.w, geom.torsoBox.h)
+                                val rNorm = NormalizedRect(geom.rppgFaceBox.x, geom.rppgFaceBox.y, geom.rppgFaceBox.w, geom.rppgFaceBox.h)
+                                val pPose = candidatePoses.getOrNull(idx)
+                                val pFaceRgb = if (mode == MeasurementMode.DUAL_WEBCAM_RPPG_RR) {
+                                    extractFaceRgb(
+                                        rNorm,
+                                        w, h, rot, mirror,
+                                        yBuf, yRowStride, yPixStride,
+                                        uBuf, uRowStride, uPixStride,
+                                        vBuf, vRowStride, vPixStride
+                                    )
+                                } else null
+                                val pTorsoBuf = FloatArray(VitalsConstants.DEFAULT_TORSO_WIDTH * VitalsConstants.DEFAULT_TORSO_HEIGHT)
+                                extractTorsoLumaPatch(
+                                    tNorm,
+                                    w, h, rot, mirror,
+                                    yBuf, yRowStride, yPixStride,
+                                    pTorsoBuf
+                                )
+                                val pPatch = if (extractPatchesNow) {
+                                    extractFacePatchRgb32(
+                                        fNorm,
+                                        w, h, rot, mirror,
+                                        yBuf, yRowStride, yPixStride,
+                                        uBuf, uRowStride, uPixStride,
+                                        vBuf, vRowStride, vPixStride,
+                                        rollDeg = (pPose?.rollDeg ?: 0.0).toFloat()
+                                    )
+                                } else null
+                                DetectedPersonSample(
+                                    faceBox = fNorm,
+                                    torsoBox = tNorm,
+                                    rppgFaceBox = rNorm,
+                                    faceRgb = pFaceRgb,
+                                    torsoLuma = pTorsoBuf,
+                                    facePatchRgb32 = pPatch,
+                                    headPose = pPose
+                                )
+                            }
+                        } else emptyList()
+                    } else emptyList()
+
                     onAnalyzed(
                         AnalyzedFramePayload(
                             timestampMs = timestampMs,
@@ -467,7 +591,8 @@ class CameraVitalsAnalyzer(
                             headPose = headPose,
                             chinNormX = activePose?.chinNormX,
                             chinNormY = activePose?.chinNormY,
-                            rppgFaceBox = rppgFaceBox
+                            rppgFaceBox = rppgFaceBox,
+                            multiPeople = multiSamples
                         )
                     )
                 }
@@ -656,6 +781,102 @@ class CameraVitalsAnalyzer(
             w = fw,
             h = fh
         )
+    }
+
+    private fun detectMultiYCbCrSkinFaceBoxes(
+        w: Int,
+        h: Int,
+        rot: Int,
+        mirror: Boolean,
+        yBuf: ByteBuffer, yRowStride: Int, yPixStride: Int,
+        uBuf: ByteBuffer, uRowStride: Int, uPixStride: Int,
+        vBuf: ByteBuffer, vRowStride: Int, vPixStride: Int,
+        maxPeople: Int = 4
+    ): List<NormalizedRect> {
+        val sw = 48
+        val sh = 36
+        val maxGy = (sh * 0.68f).toInt()
+        Arrays.fill(skinGrid, false)
+        Arrays.fill(skinVisited, false)
+
+        for (gy in 1 until maxGy) {
+            val vNorm = (gy + 0.5f) / sh
+            val rowOff = gy * sw
+            for (gx in 2 until sw - 2) {
+                val uNorm = (gx + 0.5f) / sw
+                val (rx, ry) = UprightFrameMapper.uprightToRawNorm(uNorm, vNorm, rot, mirrorHorizontal = mirror)
+                val sx = (rx * (w - 1)).toInt().coerceIn(0, w - 1)
+                val sy = (ry * (h - 1)).toInt().coerceIn(0, h - 1)
+                val yVal = yBuf.get(sy * yRowStride + sx * yPixStride).toInt() and 0xFF
+                val uvx = sx shr 1
+                val uvy = sy shr 1
+                val uVal = uBuf.get(uvy * uRowStride + uvx * uPixStride).toInt() and 0xFF
+                val vVal = vBuf.get(uvy * vRowStride + uvx * vPixStride).toInt() and 0xFF
+                UprightFrameMapper.yuvToRgb(yVal, uVal, vVal, rgbScratch)
+                if (yVal > 45 && rgbScratch[0] > rgbScratch[1] && uVal in 75..132 && vVal in 131..176) {
+                    skinGrid[rowOff + gx] = true
+                }
+            }
+        }
+
+        val queue = ArrayDeque<Int>(64)
+        val components = ArrayList<Pair<Int, NormalizedRect>>(4)
+        for (gy in 1 until maxGy) {
+            for (gx in 2 until sw - 2) {
+                val startIdx = gy * sw + gx
+                if (!skinGrid[startIdx] || skinVisited[startIdx]) continue
+                skinVisited[startIdx] = true
+                queue.clear()
+                queue.addLast(startIdx)
+                var count = 0
+                var minGx = gx
+                var maxGx = gx
+                var minGy = gy
+                var maxGyComp = gy
+                while (queue.isNotEmpty()) {
+                    val cur = queue.removeFirst()
+                    val cy = cur / sw
+                    val cx = cur % sw
+                    count++
+                    if (cx < minGx) minGx = cx
+                    if (cx > maxGx) maxGx = cx
+                    if (cy < minGy) minGy = cy
+                    if (cy > maxGyComp) maxGyComp = cy
+                    for (dy in -1..1) {
+                        val ny = cy + dy
+                        if (ny < 1 || ny >= maxGy) continue
+                        for (dx in -1..1) {
+                            val nx = cx + dx
+                            if (nx < 2 || nx >= sw - 2) continue
+                            val nIdx = ny * sw + nx
+                            if (skinGrid[nIdx] && !skinVisited[nIdx]) {
+                                skinVisited[nIdx] = true
+                                queue.addLast(nIdx)
+                            }
+                        }
+                    }
+                }
+                if (count >= 14) {
+                    val x0 = minGx.toFloat() / sw
+                    val y0 = minGy.toFloat() / sh
+                    val fw = ((maxGx - minGx + 1).toFloat() / sw).coerceIn(0.14f, 0.44f)
+                    val fh = ((maxGyComp - minGy + 1).toFloat() / sh).coerceIn(0.14f, 0.42f)
+                    components.add(
+                        count to NormalizedRect(
+                            x = x0.coerceIn(0.02f, 0.98f - fw),
+                            y = y0.coerceIn(0.02f, 0.64f - fh),
+                            w = fw,
+                            h = fh
+                        )
+                    )
+                }
+            }
+        }
+        return components
+            .sortedByDescending { it.first }
+            .take(maxPeople)
+            .map { it.second }
+            .sortedBy { it.x + it.w * 0.5f }
     }
 
     private fun createUprightPoseBitmapCopy(

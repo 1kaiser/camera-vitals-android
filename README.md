@@ -1,22 +1,45 @@
 # Camera Vitals + Thermal — Clean-Room Cross-Platform HR, RR & Thermal Monitor
 
-Standalone **Kotlin Multiplatform (`:vitals-core`)**, **Jetpack Compose Android (`:app`, Phone + Tablet + USB-C HT-203U Thermal)**, **Zero-Bundler Offline Webcam PWA (`web/`)**, and **Linux GNOME 48 Top-Bar Habit Tracker (`linux/`)** for real-time **Heart Rate (PPG / Facial rPPG)**, **RGB Chest Respiratory Rate**, **Thermal Airflow RR**, **Live Breath Counting**, **MediaPipe 3D Head Pose**, and **lossless raw thermal recording**.
+Standalone **Kotlin Multiplatform (`:vitals-core`)**, **Jetpack Compose Android (`:app`, Phone + Tablet + USB-C HT-203U Thermal)**, **Zero-Bundler Offline Webcam PWA (`web/`)**, and **Linux GNOME 48 Top-Bar Habit Tracker (`linux/`)** for real-time **Single & Multi-Person Heart Rate (PPG / Facial rPPG)**, **RGB Chest Respiratory Rate**, **Thermal Airflow RR**, **Live Breath Counting**, **MediaPipe 3D Head Pose**, and **lossless raw thermal recording**.
 
 Implemented strictly clean-room from published peer-reviewed methods — never derived from or decompiled from proprietary Android APKs:
-- **Contact Finger PPG (HR)** and **Contactless Upper-Torso Eulerian RR**: grounded in **Bae et al. (2022)**, *Prospective validation of smartphone-based heart rate and respiratory rate measurement algorithms*, *Communications Medicine* 2:40 (`doi:10.1038/s43856-022-00102-x`, `PMC9053269`), plus **Riesz Pyramid** phase-based optical flow (Wadhwa et al., 2014).
-- **Contactless Facial rPPG (HR)**: **POS** (Wang et al., 2017) with **CHROM** (De Haan & Jeanne, 2013) cross-check.
-- **USB-C Thermal Airflow RR & Lossless Raw Recording**: native Android USB Host Bulk-UVC driver supporting HT-203U / InfiRay / HIKMICRO (`256x192` radiometric Celsius) + UVC thermal webcams.
-- **Strict-Physiological Desktop & Mobile Break Coach**: continuous baseline-relative respiratory drift & screen-apnea detection (zero fixed desk timer), `>= 60 s` away auto-reset, `OS Alerts` desktop notifications, `Desk Low-CPU` mode, and a live `BreathPhase`-synced `60 s` guided breathing pacer.
+- **Multi-Person Simultaneous HR + RR (`MultiPersonVitalsCoordinator`):** Supports up to **4 people sitting together** in a single webcam or mobile camera frame (MediaPipe multi-face / Chrome `FaceDetector` / Camera2 `STATISTICS_FACES` / OpenCV Haar & connected-component YCbCr fallback) with **non-overlapping midpoint-clamped torso ROIs**, per-person `POS+CHROM` HR + `80x96` Riesz RR + live breath counting + `96`-D face profile matching across `:vitals-core`, `:app`, `web/`, and `linux/`.
 
-> **General Wellness & Research Only:** Not a medical device and must not be used for clinical diagnosis, triage, or medical decision-making. All video, thermal, and face-profile processing runs **100% locally on-device** with zero network upload.
+---
+
+## Scientific Foundation & Google Research Reference
+
+If you are building, studying, or using this software for personal breathing/cardiorespiratory wellness, please read the primary peer-reviewed Google Health clinical validation study behind the finger-PPG and upper-torso respiratory-rate methods implemented clean-room in `:vitals-core`:
+
+> **Bae, S.\*, Borac, S.\*, Emre, Y.\*, Wang, J.\*, Wu, J.\*, Kashyap, M., Kang, S.-H., Chen, L., Moran, M., Cannon, J., Teasley, E. S., Chai, A., Liu, Y., Wadhwa, N., Krainin, M., Rubinstein, M., Maciel, A., McConnell, M. V., Patel, S., Corrado, G. S., Taylor, J. A.†, Zhan, J.†, & Po, M. J.† (2022).**
+> *"Prospective validation of smartphone-based heart rate and respiratory rate measurement algorithms."*
+> **Communications Medicine**, 2, 40 (Nature Portfolio, April 2022).
+> - **DOI:** [10.1038/s43856-022-00102-x](https://doi.org/10.1038/s43856-022-00102-x)
+> - **Open-Access Full Text (PubMed Central):** [PMC9053269](https://pmc.ncbi.nlm.nih.gov/articles/PMC9053269/) • **PMID:** `35603304`
+
+**Published Clinical Validation Highlights (`Bae et al., 2022`):**
+- **Contact Finger PPG Heart Rate:** Mean Absolute Percentage Error (MAPE) of **`1.6%`** across `n = 95` participants evaluated both at rest and post-exercise, with consistent accuracy across skin-tone groups.
+- **Contactless Chest Respiratory Rate:** Mean Absolute Error (MAE) of **`0.78 breaths/min`** across `n = 50` participants, including healthy adults and individuals with chronic respiratory conditions, using upper-torso `2.5x` face-width / `1.4x` face-height framing and spatial-phase motion extraction.
+
+<details>
+<summary><b>Companion Peer-Reviewed Algorithms &amp; Clean-Room Signal Mapping</b></summary>
+
+1. **Riesz Pyramid Optical Flow for Chest RR:** Wadhwa, N., Rubinstein, M., Durand, F., & Freeman, W. T. (2014). *Riesz Pyramids for Fast Phase-Based Video Magnification.* IEEE ICCP / SIGGRAPH — forms the basis of [`EulerianRespRateEngine.kt`](vitals-core/src/commonMain/kotlin/com/example/cameravitals/core/EulerianRespRateEngine.kt).
+2. **POS Facial rPPG Heart Rate:** Wang, W., den Brinker, A. C., Stuijk, S., & de Haan, G. (2017). *Algorithmic Principles of Remote PPG.* IEEE Transactions on Biomedical Engineering (`64(7)`, 1479–1491) — primary projector in [`RppgHeartRateEngine.kt`](vitals-core/src/commonMain/kotlin/com/example/cameravitals/core/RppgHeartRateEngine.kt).
+3. **CHROM Chrominance Cross-Check:** de Haan, G., & Jeanne, V. (2013). *Robust Pulse Rate From Chrominance-Based rPPG.* IEEE Transactions on Biomedical Engineering (`60(10)`, 2878–2886) — used alongside POS for rPPG cross-checking under varying lighting.
+4. **USB-C Thermal Airflow RR & Break Coach:** Clean-room nasal/nostril differential temperature RR (`ThermalFaceTracker` + `ThermalRespRateEngine`) and baseline-relative desk/apnea wellness monitoring (`BreakAdvisorEngine`).
+
+</details>
+
+> **General Wellness & Research Only:** This project is an independent clean-room research/wellness tool inspired by the open scientific literature above. It is **not** cleared by the FDA/CE or affiliated with Google Fit / Google Health, and must **not** be used for medical diagnosis, clinical triage, or treatment decisions. All camera, thermal, and face-profile data stay **100% locally on-device**.
 
 ---
 
 ## Quick Start & APK Download
 
 ### Download Android APK & Linux Taskbar Installer (GitHub Releases)
-- **Latest Release:** [**`v1.3.0-vitals`**](https://github.com/1kaiser/camera-vitals-android/releases/latest) — asset **`camera-vitals-v1.3.0-debug.apk`** (`40 MiB`, `minSdk 24`, `targetSdk 36`, `arm64-v8a` MediaPipe FaceLandmarker + USB-C HT-203U Bulk-UVC + Strict-Physiological Break Coach)
-- **SHA-256:** `f512cf8b67418bf44beb79c3885a2a05698ef00c1d840a01c792a276fdd6683c`
+- **Latest Release:** [**`v1.4.0-vitals`**](https://github.com/1kaiser/camera-vitals-android/releases/latest) — asset **`camera-vitals-v1.4.0-debug.apk`** (`40 MiB`, `minSdk 24`, `targetSdk 36`, `arm64-v8a` Multi-Person up to 4 subjects + MediaPipe FaceLandmarker + USB-C HT-203U Bulk-UVC + Strict-Physiological Break Coach)
+- **SHA-256:** `d25b2dcbc1635f5920991768f4b5d78ee73a997fd4339adb7ed00090ecbbb07d`
 - **Xiaomi HyperOS note:** Uninstall any prior debug build of `com.example.cameravitals` before installing a new APK if package update confirmation is restricted.
 
 ### Run Locally (Gradle Tests, Webcam PWA, Linux Taskbar, ADB Deploy)
@@ -89,6 +112,15 @@ python3 -m http.server 8080 --directory web
 </details>
 
 <details>
+<summary><b>Simultaneous Multi-Person Vitals (Up to 4 Subjects in Frame)</b></summary>
+
+- **Cross-Surface Multi-Face Segmentation:** Detects and tracks up to **4 faces** concurrently on `:app` (MediaPipe `FaceLandmarker` `numFaces=4`, Camera2 `STATISTICS_FACES`, connected-component YCbCr fallback), `web/` (`FaceDetector` `maxDetectedFaces: 4` + `40x28` BFS fallback), and `linux/` (`haarcascade_frontalface_default` multi-scale + `cv2.connectedComponentsWithStats`).
+- **Midpoint-Clamped Non-Overlapping Torso ROIs (`MultiPersonGeometryHelper`):** Places `Bae et al. (2022)` upper-torso boxes below each person's face/chin and clamps adjacent horizontal torso bounds at neighboring face-center midpoints so subjects sitting side-by-side never leak chest motion into each other's Eulerian ROI.
+- **Independent DSP & Profile Binding (`MultiPersonVitalsCoordinator`):** Maintains independent IoU/centroid tracks (`Track #1..#4`), per-person `RppgHeartRateEngine` + `EulerianRespRateEngine` + `BreathCounter` instances, per-person `96`-D `FaceProfileMatcher` auto-identification, and color-coded overlays + group strips across Full-Screen HUD, Two-Pane Cards, and GNOME 48 Top-Bar Popup.
+
+</details>
+
+<details>
 <summary><b>UI Architecture, Multi-Person DB, Breath Counting &amp; Lossless Raw Thermal Recording</b></summary>
 
 - **Edge-to-Edge Option A Full-Screen HUD & Dual-Archetype Theme:** Launches directly into continuous auto-start capture on phones (`PreviewView.ScaleType.FILL_CENTER` / CSS `object-fit: cover` mapped via `FillCenterViewportMapper` & `WebcamController._getCoverTransform`) with frosted **Heart Rate**, **RGB Chest RR + Breath Count/Phase**, **Thermal RR + Δ**, translucent sparkline, live **`Pose Y/P/R`** pill, floating corner PiP, and warm espresso / golden-amber progressive scrim (`Charts` & `Card: Overlay` / `Card: Framed` switchers).
@@ -114,14 +146,14 @@ python3 -m http.server 8080 --directory web
 
 | Target / Suite | Workload / Input | Measured Result |
 |---|---|---|
-| **`:vitals-core:jvmTest`** | 14 synthetic unit tests (PPG, POS rPPG, Eulerian RR + box shift, Thermal RR + gate, `BreathCounter`, `ThermalFaceTracker`, `FaceProfileMatcher`, `HeadPoseMath`, `CONCURRENT_BACK_PPG_FRONT_RR`, `BreakAdvisorEngine` 90m calm/apnea/drift/pacer/away) | **14/14 passed** |
-| **`:vitals-core:wasmJsNodeTest`** | Same 14 unit tests in Node WasmGC | **14/14 passed** |
-| **`:vitals-core:jsNodeTest`** | Same 14 unit tests in Node JS(IR) | **14/14 passed** |
-| **`:app:testDebugUnitTest`** | 13 unit tests (rotations/Camera2 inverse mapper, `FillCenterViewportMapper`, `CameraFpsSelector`, `HeadPoseMath`, `Xtherm` + `ThermalRawCodec`, `ThermalFrameRecorder` w/ pose CSV, `FINGER_PPG`+Thermal & Concurrent routing, `BreakAdvisorEngine` + `PersonProfile` baseline parity, `OnDeviceBenchmark`) | **13/13 passed** |
-| **Headless Chrome PWA (`verify_pwa_chrome.py`)** | Auto-started `640x480 @ 30 FPS` `.y4m` stream + WASM Break Coach E2E (`Low-CPU` toggle, `ELEVATED_RR_DRIFT` -> `60s Pacer` sync `>= 0.85` -> `SNOOZED` -> `>= 60s AWAY` auto-reset, IndexedDB v2, Option A full-screen, `0` JS errors) | **`HR = 71.99 BPM`**, **`RR = 15.97 br/min`**, **`Breaths = 3 (EXHALE)`**, **`Profiles = 2`** |
-| **Linux Daemon + Habit DB (`test_linux_habit_tracker.py`)** | `HabitStore` SQLite multi-day streaks/events + Node `:vitals-core` runner + OpenCV `.y4m` -> HTTP `/api/status`, `/api/action`, `/api/telemetry`, `/api/habits/export.csv` + GNOME 48 extension syntax | **`HR = 72.01 BPM`**, **`RR = 15.90 br/min`**, **`streak = 2`**, **`apnea/reset/break` OK**, GNOME 48 syntax OK; `camera-vitals-habit.service` **`active`** on `/dev/video0` |
-| **Redmi 13C 5G (`23124RN87I`) ADB** | On-device `OnDeviceBenchmark` (`arm64-v8a`) + live `[30, 30]` Camera2 AE + USB-C HT-203U Thermal + MediaPipe XNNPACK | PPG **`0.212 ms`**, rPPG **`0.134 ms`**, RGB RR **`5.344 ms`** (`5` breaths), Thermal RR **`0.022 ms`** (`5` breaths), `ThermalFaceTracker` **`12.656 ms`** (`locked: true`), `raw_encode` **`0.482 ms`**, **`passed: true`**; live UI **`27 FPS`** w/ `Pose Y-22° P-3° R-13° • R-Cheek` |
-| **Android Debug APK (`:app:assembleDebug`)** | Gradle AGP `9.0.1` + Kotlin `2.3.20` + CameraX `1.3.1` + MediaPipe `0.10.26` (`face_landmarker.task`) + Bulk-UVC | **`camera-vitals-v1.3.0-debug.apk`** (`40 MiB`, `minSdk 24`, `targetSdk 36`) |
+| **`:vitals-core:jvmTest`** | 15 synthetic unit tests (PPG, POS rPPG, Eulerian RR + box shift, Thermal RR + gate, `BreathCounter`, `ThermalFaceTracker`, `FaceProfileMatcher`, `HeadPoseMath`, `CONCURRENT_BACK_PPG_FRONT_RR`, `MultiPersonVitalsCoordinator` 2-person separation, and `BreakAdvisorEngine` 90m calm/apnea/drift/pacer/away) | **15/15 passed** |
+| **`:vitals-core:wasmJsNodeTest`** | Same 15 unit tests in Node WasmGC | **15/15 passed** |
+| **`:vitals-core:jsNodeTest`** | Same 15 unit tests in Node JS(IR) | **15/15 passed** |
+| **`:app:testDebugUnitTest`** | 14 unit tests (rotations/Camera2 inverse mapper, `FillCenterViewportMapper`, `CameraFpsSelector`, `HeadPoseMath`, `Xtherm` + `ThermalRawCodec`, `ThermalFrameRecorder` w/ pose CSV, `FINGER_PPG`+Thermal & Concurrent routing, `BreakAdvisorEngine` + `PersonProfile` baseline parity, `MultiPersonVitalsCoordinator`, `OnDeviceBenchmark`) | **14/14 passed** |
+| **Headless Chrome PWA (`verify_pwa_chrome.py`)** | Auto-started `640x480 @ 30 FPS` `.y4m` stream + WASM Break Coach E2E + 2-person simultaneous stream (`72 BPM/16 br/m` left vs `60 BPM/12 br/m` right, `#multiPersonCard` = 2) | **`72.02 BPM / 15.99 br/m`** (1P), **`72.0/15.9` vs `60.0/11.9`** (2P) |
+| **Linux Daemon + Habit DB (`test_linux_habit_tracker.py`)** | `HabitStore` SQLite + Node `:vitals-core` runner + 1P & 2P OpenCV `.y4m` -> HTTP `/api/status`, `/api/action`, `/api/telemetry`, `/api/habits/export.csv` + GNOME 48 check | **`72.01 / 15.84`** (1P), **`72.0/15.9` vs `60.0/11.9`** (2P), **`camera-vitals-habit.service` active** |
+| **Redmi 13C 5G (`23124RN87I`) ADB** | Prior on-device `OnDeviceBenchmark` (`arm64-v8a`) + live `[30, 30]` Camera2 AE + USB-C HT-203U Thermal + MediaPipe XNNPACK | PPG **`0.212 ms`**, rPPG **`0.134 ms`**, RGB RR **`5.344 ms`** (`5` breaths), Thermal RR **`0.022 ms`** (`5` breaths), `ThermalFaceTracker` **`12.656 ms`** (`locked: true`), `raw_encode` **`0.482 ms`**, **`passed: true`**; live UI **`27 FPS`** w/ `Pose Y-22° P-3° R-13° • R-Cheek` |
+| **Android Debug APK (`:app:assembleDebug`)** | Gradle AGP `9.0.1` + Kotlin `2.3.20` + CameraX `1.3.1` + MediaPipe `0.10.26` (`face_landmarker.task`) + Bulk-UVC | **`camera-vitals-v1.4.0-debug.apk`** (`40 MiB`, `minSdk 24`, `targetSdk 36`) |
 
 </details>
 

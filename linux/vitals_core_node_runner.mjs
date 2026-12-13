@@ -17,6 +17,8 @@ const api = await import(pathToFileURL(coreJsPath).href);
 let lastBreakEvalMs = -1;
 let lastBreakCoach = JSON.parse(api.getBreakAdvisorJson());
 let latestSnapshot = null;
+let latestMultiPerson = null;
+let hadMultiPerson = false;
 
 function parseBreak(jsonStr) {
   if (!jsonStr) return lastBreakCoach;
@@ -66,16 +68,33 @@ function handleCommand(cmd) {
         cmd.torsoWidth ?? 80,
         cmd.torsoHeight ?? 96
       );
+      if (typeof api.initMultiPersonSession === 'function') {
+        api.initMultiPersonSession(
+          cmd.mode || 'dual_rppg',
+          cmd.targetDurationSec ?? 30.0,
+          cmd.torsoWidth ?? 80,
+          cmd.torsoHeight ?? 96,
+          4
+        );
+      }
+      latestSnapshot = null;
+      latestMultiPerson = null;
+      hadMultiPerson = false;
       if (cmd.seedBaselineRr !== undefined || cmd.resetAdvisor) {
         lastBreakEvalMs = -1;
         parseBreak(api.resetBreakAdvisor(cmd.seedBaselineRr ?? 0.0, cmd.seedBaselineHr ?? 0.0));
       }
-      return { id, ok: true, snapshot: latestSnapshot, breakCoach: lastBreakCoach };
+      return { id, ok: true, snapshot: latestSnapshot, multiPerson: latestMultiPerson, breakCoach: lastBreakCoach };
     }
     case 'reset': {
       api.resetVitalsSession();
+      if (typeof api.resetMultiPersonSession === 'function') {
+        api.resetMultiPersonSession();
+      }
       latestSnapshot = null;
-      return { id, ok: true, snapshot: null, breakCoach: lastBreakCoach };
+      latestMultiPerson = null;
+      hadMultiPerson = false;
+      return { id, ok: true, snapshot: null, multiPerson: null, breakCoach: lastBreakCoach };
     }
     case 'dual_frame':
     case 'resp_frame': {
@@ -92,10 +111,55 @@ function handleCommand(cmd) {
           Boolean(cmd.motionGated)
         );
       }
+      if (
+        Array.isArray(cmd.multiPeople) &&
+        cmd.multiPeople.length >= 2 &&
+        typeof api.matchOrCreatePersonTrack === 'function'
+      ) {
+        const usedIds = [];
+        for (const p of cmd.multiPeople) {
+          const fb = p.faceBox;
+          const tb = p.torsoBox;
+          const tid = api.matchOrCreatePersonTrack(
+            ts,
+            fb.x, fb.y, fb.w, fb.h,
+            tb.x, tb.y, tb.w, tb.h,
+            usedIds.join(',')
+          );
+          if (tid > 0) {
+            usedIds.push(tid);
+            const lumaStr = (typeof p.torsoLumaB64 === 'string' && p.torsoLumaB64.length > 0)
+              ? Buffer.from(p.torsoLumaB64, 'base64').toString('latin1')
+              : '';
+            const rgb = p.faceRgb;
+            api.pushMultiPersonFrameLatin1(
+              tid,
+              ts,
+              fb.x, fb.y, fb.w, fb.h,
+              tb.x, tb.y, tb.w, tb.h,
+              Boolean(rgb && rgb.length >= 3),
+              rgb?.[0] || 0.0,
+              rgb?.[1] || 0.0,
+              rgb?.[2] || 0.0,
+              lumaStr,
+              Boolean(cmd.motionGated)
+            );
+          }
+        }
+        api.pruneMultiPersonTracks(ts);
+        latestMultiPerson = JSON.parse(api.getMultiPersonSnapshotJson(Boolean(cmd.forceRecompute)));
+        hadMultiPerson = true;
+      } else {
+        if (hadMultiPerson && typeof api.pruneMultiPersonTracks === 'function') {
+          api.pruneMultiPersonTracks(ts + 5000.0);
+        }
+        hadMultiPerson = false;
+        latestMultiPerson = null;
+      }
       const snap = JSON.parse(api.getVitalsSnapshotJson(Boolean(cmd.forceRecompute)));
       latestSnapshot = snap;
       const breakCoach = updateBreakFromSnapshot(snap, cmd);
-      return { id, ok: true, snapshot: snap, breakCoach };
+      return { id, ok: true, snapshot: snap, multiPerson: latestMultiPerson, breakCoach };
     }
     case 'break_reset': {
       lastBreakEvalMs = -1;
@@ -138,7 +202,7 @@ function handleCommand(cmd) {
     }
     case 'status': {
       parseBreak(api.getBreakAdvisorJson());
-      return { id, ok: true, snapshot: latestSnapshot, breakCoach: lastBreakCoach };
+      return { id, ok: true, snapshot: latestSnapshot, multiPerson: latestMultiPerson, breakCoach: lastBreakCoach };
     }
     default:
       return { id, ok: false, error: `Unknown command: ${cmd.type}` };
