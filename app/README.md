@@ -1,0 +1,32 @@
+# `:app` — Adaptive Android Phone & Tablet App
+
+Jetpack Compose Material 3 + CameraX application (`com.example.cameravitals`, `minSdk 24`, `targetSdk 36`) sharing `:vitals-core` for on-device vitals monitoring on Android phones, foldables, and tablets.
+
+## Adaptive Behavior & Tablet Design
+- **No orientation lock**: [AndroidManifest.xml](src/main/AndroidManifest.xml) sets `android:resizeableActivity="true"` with free portrait, landscape, Split-Screen, and ChromeOS/DeX sizing.
+- **Responsive Layouts ([VitalsScreen.kt](src/main/java/com/example/cameravitals/ui/VitalsScreen.kt))**:
+  - `maxWidth < 600.dp` (Phone): vertical compact layout with mode chips, `210.dp` CameraX stage + interactive ROI overlay, side-by-side HR/RR cards, filtered waveform canvas, FFT spectrum plot, and CSV export.
+  - `maxWidth >= 600.dp` (Tablet / Foldable / Landscape): two-pane dashboard (`1.18f : 1f`) keeping the `4:3` camera stage on the left and live metrics/charts/history scrollable on the right.
+- **Flash-Aware Default Mode ([MainActivity.kt](src/main/java/com/example/cameravitals/MainActivity.kt))**: Inspects `CameraCharacteristics.FLASH_INFO_AVAILABLE` on the rear lens and screen width; flashless tablets and `>= 600.dp` layouts default to **Dual Front (HR + RR)**, while flash-equipped phones default to **Finger PPG** (with instant switching across all 3 modes).
+- **Rotation-Invariant YUV Sampling ([CameraVitalsAnalyzer.kt](src/main/java/com/example/cameravitals/camera/CameraVitalsAnalyzer.kt))**: Reads `YUV_420_888` buffers directly without per-frame `Bitmap` allocations and applies exact `UprightFrameMapper.uprightToRawNorm` transformations for `0°/90°/180°/270°` sensor orientations + front-camera mirroring so respiratory optical flow always aligns with gravity vertical.
+- **AE/AWB Lock & Torch Control**: Uses CameraX `Camera2CameraControl` interop for best-effort AE/AWB locking during Finger PPG measurements.
+
+## Build, Unit Tests & Host Benchmark
+```bash
+./gradlew --max-workers=3 :app:testDebugUnitTest :app:assembleDebug
+```
+Measured host JVM throughput in [CameraRotationAndVitalsTest.kt](src/test/java/com/example/cameravitals/CameraRotationAndVitalsTest.kt):
+- Contact PPG: **`0.002 ms/frame`** (`72.00 BPM` vs `72.0 BPM` truth)
+- Facial rPPG (POS + CHROM): **`0.011 ms/frame`** (`64.00 BPM` vs `64.0 BPM` truth)
+- Eulerian `80x96` Riesz RR: **`0.919 ms/frame`** (`16.01 br/min` vs `16.0 br/min` truth)
+
+## ADB Install & On-Device Benchmark (`OnDeviceBenchmark.kt`)
+When an Android phone or tablet is attached via USB or Wireless Debugging:
+```bash
+./scripts/install_and_bench_adb.sh
+# Or capture screenshots after benchmark:
+./scripts/install_and_bench_adb.sh --screenshots
+```
+The app also supports direct launch extras:
+- `--es mode finger_ppg|dual_rppg|resp_only`
+- `--ez run_bench true` (writes JSON metrics to `/sdcard/Android/data/com.example.cameravitals/files/bench/vitals_bench_result.json`)

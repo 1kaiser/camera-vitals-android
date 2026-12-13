@@ -1,0 +1,26 @@
+{
+  "name": "Camera Vitals — Heart Rate & Respiratory Rate",
+  "short_name": "Camera Vitals",
+  "description": "100% client-side camera PPG, facial rPPG, and Eulerian respiratory rate monitor powered by Kotlin/Wasm.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1220",
+  "theme_color": "#0b1220",
+  "categories": ["health", "fitness", "utilities"],
+  "icons": [
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

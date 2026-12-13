@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+"""End-to-end headless Chrome verification for the Camera Vitals PWA."""
+
+import base64
+import functools
+import hashlib
+import http.server
+import json
+import os
+import shutil
+import socket
+import socketserver
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.request
+from pathlib import Path
+import numpy as np
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB_DIR = ROOT / "web"
+OUT_DIR = ROOT / "docs" / "images"
+CHROME_BIN = "/usr/bin/google-chrome"
+CDP_PORT = 9229
+
+
+def generate_synthetic_y4m(out_path: Path, width: int = 640, height: int = 480, fps: int = 30, duration_s: int = 18):
+    """Generates a deterministic YUV420p .y4m video with 72.0 BPM facial rPPG + 16.0 br/min torso motion."""
+    n_frames = fps * duration_s
+    yy, xx = np.mgrid[0:height, 0:width].astype(np.float32)
+
+    # Face ROI region: x in [240..400], y in [55..175]
+    face_mask = (xx >= 240) & (xx <= 400) & (yy >= 55) & (yy <= 175)
+    # Torso ROI region: x in [110..530], y in [205..455]
+    torso_mask = (xx >= 110) & (xx <= 530) & (yy >= 205) & (yy <= 455)
+
+    # Background base frame (dark studio wall)
+    base_y = np.full((height, width), 36.0, dtype=np.float32)
+    base_u = np.full((height, width), 128.0, dtype=np.float32)
+    base_v = np.full((height, width), 128.0, dtype=np.float32)
+
+    # Realistic YCbCr skin tone inside face box (R~198, G~149, B~126)
+    base_y[face_mask] = 160.0
+    base_u[face_mask] = 109.0
+    base_v[face_mask] = 149.0
+
+    # Precompute torso coordinates
+    tx = xx[torso_mask]
+    ty = yy[torso_mask]
+
+    hr_hz = 72.0 / 60.0        # 1.20 Hz -> 72.0 BPM
+    rr_hz = 16.0 / 60.0        # 0.26667 Hz -> 16.0 br/min
+
+    with open(out_path, "wb") as f:
+        header = f"YUV4MPEG2 W{width} H{height} F{fps}:1 Ip A1:1 C420jpeg\n".encode("ascii")
+        f.write(header)
+
+        for i in range(n_frames):
+            t = i / float(fps)
+            y_plane = base_y.copy()
+            u_plane = base_u.copy()
+            v_plane = base_v.copy()
+
+            # Facial rPPG modulation (strongest in G -> shifts Y & Cb/Cr cleanly without altering skin detection)
+            pulse = np.sin(2.0 * np.pi * hr_hz * t)
+            # In YCbCr: dR=0.8*p, dG=2.6*p, dB=0.6*p -> dY ≈ +1.85*p, dCb ≈ -0.68*p, dCr ≈ -0.74*p
+            y_plane[face_mask] += 1.85 * pulse
+            u_plane[face_mask] -= 0.68 * pulse
+            v_plane[face_mask] -= 0.74 * pulse
+
+            # Vertical respiratory translation of textured plaid shirt (+-1.8 px)
+            dy = 1.8 * np.sin(2.0 * np.pi * rr_hz * t)
+            ys = ty - dy
+            shirt_luma = (
+                130.0
+                + 42.0 * np.sin(2.0 * np.pi * ys / 22.0)
+                + 28.0 * np.cos(2.0 * np.pi * ys / 37.0)
+                + 22.0 * np.cos(2.0 * np.pi * tx / 28.0) * np.sin(2.0 * np.pi * ys / 19.0)
+            )
+            y_plane[torso_mask] = np.clip(shirt_luma, 16.0, 235.0)
+            u_plane[torso_mask] = 142.0
+            v_plane[torso_mask] = 114.0
+
+            y_u8 = np.clip(np.rint(y_plane), 0, 255).astype(np.uint8)
+            u_sub = np.clip(
+                np.rint(u_plane.reshape(height // 2, 2, width // 2, 2).mean(axis=(1, 3))), 0, 255
+            ).astype(np.uint8)
+            v_sub = np.clip(
+                np.rint(v_plane.reshape(height // 2, 2, width // 2, 2).mean(axis=(1, 3))), 0, 255
+            ).astype(np.uint8)
+
+            f.write(b"FRAME\n")
+            f.write(y_u8.tobytes())
+            f.write(u_sub.tobytes())
+            f.write(v_sub.tobytes())
+
+
+class SimpleCdpClient:
+    """Minimal RFC 6455 WebSocket client for headless Chrome CDP."""
+
+    def __init__(self, ws_url: str):
+        assert ws_url.startswith("ws://")
+        rest = ws_url[5:]
+        host_port, path = rest.split("/", 1)
+        host, port_str = host_port.split(":")
+        self.sock = socket.create_connection((host, int(port_str)), timeout=15.0)
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        req = (
+            f"GET /{path} HTTP/1.1\r\n"
+            f"Host: {host_port}\r\n"
+            f"Upgrade: websocket\r\n"
+            f"Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            f"Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+        self.sock.sendall(req.encode("ascii"))
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            buf += self.sock.recv(4096)
+        assert b"HTTP/1.1 101 " in buf, f"WebSocket handshake failed: {buf!r}"
+        self.msg_id = 0
+        self.events = []
+
+    def _send_frame(self, payload: bytes):
+        mask = os.urandom(4)
+        header = bytearray([0x81])
+        length = len(payload)
+        if length < 126:
+            header.append(0x80 | length)
+        elif length < 65536:
+            header.append(0x80 | 126)
+            header.extend(struct.pack("!H", length))
+        else:
+            header.append(0x80 | 127)
+            header.extend(struct.pack("!Q", length))
+        header.extend(mask)
+        masked = bytes(payload[i] ^ mask[i % 4] for i in range(length))
+        self.sock.sendall(bytes(header) + masked)
+
+    def _recv_exact(self, n: int) -> bytes:
+        chunks = []
+        rem = n
+        while rem > 0:
+            c = self.sock.recv(rem)
+            if not c:
+                raise EOFError("WebSocket closed")
+            chunks.append(c)
+            rem -= len(c)
+        return b"".join(chunks)
+
+    def _recv_frame(self) -> str:
+        while True:
+            b1, b2 = self._recv_exact(2)
+            opcode = b1 & 0x0F
+            masked = (b2 & 0x80) != 0
+            length = b2 & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", self._recv_exact(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", self._recv_exact(8))[0]
+            mask_key = self._recv_exact(4) if masked else None
+            payload = self._recv_exact(length)
+            if mask_key:
+                payload = bytes(payload[i] ^ mask_key[i % 4] for i in range(length))
+            if opcode == 0x8:
+                raise EOFError("WebSocket close frame")
+            if opcode == 0x9:
+                # Pong
+                continue
+            if opcode in (0x1, 0x0):
+                return payload.decode("utf-8", errors="replace")
+
+    def call(self, method: str, params: dict = None) -> dict:
+        self.msg_id += 1
+        cid = self.msg_id
+        self._send_frame(json.dumps({"id": cid, "method": method, "params": params or {}}).encode("utf-8"))
+        while True:
+            raw = self._recv_frame()
+            msg = json.loads(raw)
+            if msg.get("id") == cid:
+                if "error" in msg:
+                    raise RuntimeError(f"CDP {method} error: {msg['error']}")
+                return msg.get("result", {})
+            else:
+                self.events.append(msg)
+
+    def eval_js(self, expr: str):
+        res = self.call("Runtime.evaluate", {"expression": expr, "returnByValue": True, "awaitPromise": True})
+        if "exceptionDetails" in res:
+            raise RuntimeError(f"JS exception: {res['exceptionDetails']}")
+        return res.get("result", {}).get("value")
+
+    def close(self):
+        try:
+            self.sock.close()
+        except Exception:
+            pass
+
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+
+def main():
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    y4m_path = Path("/tmp/synthetic_vitals_webcam.y4m")
+    chrome_profile = Path("/tmp/camera_vitals_pwa_verify")
+    if chrome_profile.exists():
+        shutil.rmtree(chrome_profile, ignore_errors=True)
+    chrome_profile.mkdir(parents=True, exist_ok=True)
+
+    print("1. Generating synthetic 640x480 @ 30 FPS .y4m webcam stream (HR=72.0 BPM, RR=16.0 br/min)...")
+    generate_synthetic_y4m(y4m_path, duration_s=18)
+
+    handler = functools.partial(QuietHandler, directory=str(WEB_DIR))
+    httpd = socketserver.TCPServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
+    srv_thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    srv_thread.start()
+    url = f"http://127.0.0.1:{port}/index.html"
+    print(f"2. Serving {WEB_DIR} on {url}")
+
+    chrome_proc = None
+    cdp = None
+    try:
+        chrome_cmd = [
+            CHROME_BIN,
+            "--headless=new",
+            f"--user-data-dir={chrome_profile}",
+            f"--remote-debugging-port={CDP_PORT}",
+            "--no-sandbox",
+            "--disable-gpu",
+            "--disable-dev-shm-usage",
+            "--disable-extensions",
+            "--disable-component-update",
+            "--disable-background-networking",
+            "--disable-sync",
+            "--no-proxy-server",
+            "--window-size=1280,800",
+            "--use-fake-ui-for-media-stream",
+            "--use-fake-device-for-media-stream",
+            f"--use-file-for-fake-video-capture={y4m_path}",
+            "--autoplay-policy=no-user-gesture-required",
+            url,
+        ]
+        chrome_proc = subprocess.Popen(chrome_cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        ws_url = None
+        for _ in range(40):
+            try:
+                with opener.open(f"http://127.0.0.1:{CDP_PORT}/json/list", timeout=1.0) as r:
+                    pages = json.loads(r.read().decode("utf-8"))
+                for p in pages:
+                    if p.get("type") == "page" and "webSocketDebuggerUrl" in p:
+                        ws_url = p["webSocketDebuggerUrl"]
+                        break
+                if ws_url:
+                    break
+            except Exception:
+                time.sleep(0.25)
+        if not ws_url:
+            err_msg = chrome_proc.stderr.read().decode("utf-8", errors="replace") if chrome_proc.stderr else ""
+            raise AssertionError(f"Failed to obtain CDP WebSocket URL; stderr={err_msg[:800]}")
+
+        cdp = SimpleCdpClient(ws_url)
+        cdp.call("Runtime.enable")
+        cdp.call("Page.enable")
+        cdp.call("Emulation.setDeviceMetricsOverride", {"width": 1280, "height": 800, "deviceScaleFactor": 1, "mobile": False})
+
+        # Wait for worker ready
+        ready_state = None
+        for _ in range(40):
+            ready_state = cdp.eval_js("window.__VITALS_DEBUG__ && window.__VITALS_DEBUG__.getState()")
+            if ready_state and ready_state.get("workerReady"):
+                break
+            time.sleep(0.25)
+        assert ready_state and ready_state.get("workerReady"), f"Worker did not boot: {ready_state}"
+        print(f"3. Worker booted cleanly with backend={ready_state['workerBackend']}")
+        assert ready_state["workerBackend"] == "wasmJs", f"Expected wasmJs backend, got {ready_state['workerBackend']}"
+
+        # Wait briefly for SW badge update
+        time.sleep(1.0)
+        sw_text = cdp.eval_js("document.getElementById('swBadge').textContent")
+        print(f"   SW status: {sw_text}")
+
+        # Start Dual Webcam Measurement
+        cdp.eval_js("document.getElementById('startStopBtn').click()")
+        print("4. Started live Dual Webcam HR+RR measurement on synthetic .y4m stream...")
+
+        # Poll for ~14 seconds until elapsed >= 12s and valid HR + RR converge
+        state = None
+        for sec in range(1, 20):
+            time.sleep(1.0)
+            state = cdp.eval_js("window.__VITALS_DEBUG__.getState()")
+            snap = state.get("lastSnapshot") or {}
+            hr = snap.get("heartRate") or {}
+            rr = snap.get("respRate") or {}
+            elapsed = snap.get("elapsedSec", 0.0)
+            print(
+                f"   t={elapsed:4.1f}s | HR={hr.get('bpm', 0):5.1f} BPM (sqi={hr.get('confidenceSqi', 0):.2f}) | "
+                f"RR={rr.get('breathsPerMin', 0):4.1f} br/min (sqi={rr.get('confidenceSqi', 0):.2f}) | fps={hr.get('effectiveFps', 0):.1f}"
+            )
+            if elapsed >= 13.0 and hr.get("bpm", 0) > 0 and rr.get("breathsPerMin", 0) > 0:
+                break
+
+        snap = state["lastSnapshot"]
+        hr_bpm = snap["heartRate"]["bpm"]
+        hr_sqi = snap["heartRate"]["confidenceSqi"]
+        rr_val = snap["respRate"]["breathsPerMin"]
+        rr_sqi = snap["respRate"]["confidenceSqi"]
+
+        # Capture screenshots at Desktop (1280x800), Tablet (1024x768), and Phone (390x844) while active
+        for name, w, h, mobile in [
+            ("pwa_desktop_verify.png", 1280, 800, False),
+            ("pwa_tablet_verify.png", 1024, 768, False),
+            ("pwa_phone_verify.png", 390, 844, True),
+        ]:
+            cdp.call("Emulation.setDeviceMetricsOverride", {"width": w, "height": h, "deviceScaleFactor": 1, "mobile": mobile})
+            time.sleep(0.4)
+            shot = cdp.call("Page.captureScreenshot", {"format": "png"})
+            out_img = OUT_DIR / name
+            out_img.write_bytes(base64.b64decode(shot["data"]))
+            print(f"5. Saved viewport screenshot: {out_img} ({w}x{h})")
+
+        # Check JS console / uncaught exceptions
+        errors = [
+            e for e in cdp.events
+            if e.get("method") == "Runtime.exceptionThrown"
+            or (e.get("method") == "Runtime.consoleAPICalled" and e.get("params", {}).get("type") == "error")
+        ]
+        assert len(errors) == 0, f"Console/Runtime errors detected: {errors}"
+        assert abs(hr_bpm - 72.0) <= 2.0, f"HR mismatch: expected 72.0+-2.0 BPM, got {hr_bpm}"
+        assert hr_sqi >= 0.40, f"HR SQI too low: {hr_sqi}"
+        assert abs(rr_val - 16.0) <= 1.0, f"RR mismatch: expected 16.0+-1.0 br/min, got {rr_val}"
+        assert rr_sqi >= 0.40, f"RR SQI too low: {rr_sqi}"
+
+        print(f"PASS! Verified Desktop/Tablet/Phone PWA end-to-end: HR={hr_bpm:.2f} BPM, RR={rr_val:.2f} br/min, zero JS errors.")
+    finally:
+        if cdp:
+            cdp.close()
+        if chrome_proc:
+            chrome_proc.terminate()
+            try:
+                chrome_proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                chrome_proc.kill()
+        httpd.shutdown()
+        httpd.server_close()
+        shutil.rmtree(chrome_profile, ignore_errors=True)
+        if y4m_path.exists():
+            y4m_path.unlink()
+
+
+if __name__ == "__main__":
+    main()

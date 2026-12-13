@@ -1,0 +1,204 @@
+package com.example.cameravitals.core
+
+import kotlin.math.max
+import kotlin.math.roundToLong
+
+/**
+ * Unified measurement coordinator shared by Android (:app) and the Browser PWA (wasmJs / js).
+ */
+class VitalsSessionCoordinator(
+    mode: MeasurementMode = MeasurementMode.DUAL_WEBCAM_RPPG_RR,
+    var targetDurationSec: Double = VitalsConstants.DEFAULT_MEASUREMENT_SEC,
+    torsoWidth: Int = VitalsConstants.DEFAULT_TORSO_WIDTH,
+    torsoHeight: Int = VitalsConstants.DEFAULT_TORSO_HEIGHT
+) {
+    var mode: MeasurementMode = mode
+        private set
+
+    val ppgEngine = PpgHeartRateEngine()
+    val rppgEngine = RppgHeartRateEngine()
+    val rrEngine = EulerianRespRateEngine(width = torsoWidth, height = torsoHeight)
+
+    private var cachedHr: HeartRateEstimate? = null
+    private var cachedRr: RespRateEstimate? = null
+    private var frameIndex = 0
+
+    fun setMode(newMode: MeasurementMode) {
+        if (mode != newMode) {
+            mode = newMode
+            reset()
+        }
+    }
+
+    fun reset() {
+        ppgEngine.reset()
+        rppgEngine.reset()
+        rrEngine.reset()
+        cachedHr = null
+        cachedRr = null
+        frameIndex = 0
+    }
+
+    fun pushFingerPpgRois(
+        timestampMs: Double,
+        fullRgb: DoubleArray,
+        leftRgb: DoubleArray,
+        rightRgb: DoubleArray,
+        topRgb: DoubleArray,
+        bottomRgb: DoubleArray
+    ) {
+        ppgEngine.addMultiRoiSample(timestampMs, fullRgb, leftRgb, rightRgb, topRgb, bottomRgb)
+        frameIndex++
+        if (frameIndex % 5 == 0 || ppgEngine.elapsedSeconds() < 1.0) {
+            cachedHr = ppgEngine.estimate(targetDurationSec)
+        }
+    }
+
+    fun pushFaceRgb(timestampMs: Double, r: Double, g: Double, b: Double) {
+        rppgEngine.addFaceRgbSample(timestampMs, r, g, b)
+        if (frameIndex % 5 == 0 || rppgEngine.elapsedSeconds() < 1.0) {
+            cachedHr = rppgEngine.estimate(targetDurationSec)
+        }
+    }
+
+    fun pushTorsoLumaFloats(timestampMs: Double, luma: FloatArray) {
+        rrEngine.addLumaFrame(timestampMs, luma)
+        frameIndex++
+        if (frameIndex % 5 == 0 || rrEngine.elapsedSeconds() < 1.0) {
+            cachedRr = rrEngine.estimate(targetDurationSec)
+        }
+    }
+
+    fun pushTorsoLumaBytes(timestampMs: Double, lumaBytes: ByteArray) {
+        rrEngine.addUnsignedByteLumaFrame(timestampMs, lumaBytes)
+        frameIndex++
+        if (frameIndex % 5 == 0 || rrEngine.elapsedSeconds() < 1.0) {
+            cachedRr = rrEngine.estimate(targetDurationSec)
+        }
+    }
+
+    fun snapshot(forceRecompute: Boolean = false): DualVitalsSnapshot {
+        val hr = when (mode) {
+            MeasurementMode.FINGER_PPG ->
+                if (forceRecompute || cachedHr == null) ppgEngine.estimate(targetDurationSec).also { cachedHr = it } else cachedHr
+            MeasurementMode.DUAL_WEBCAM_RPPG_RR ->
+                if (forceRecompute || cachedHr == null) rppgEngine.estimate(targetDurationSec).also { cachedHr = it } else cachedHr
+            MeasurementMode.RESPIRATORY_ONLY -> null
+        }
+
+        val rr = when (mode) {
+            MeasurementMode.FINGER_PPG -> null
+            MeasurementMode.DUAL_WEBCAM_RPPG_RR, MeasurementMode.RESPIRATORY_ONLY ->
+                if (forceRecompute || cachedRr == null) rrEngine.estimate(targetDurationSec).also { cachedRr = it } else cachedRr
+        }
+
+        val elapsed = when (mode) {
+            MeasurementMode.FINGER_PPG -> ppgEngine.elapsedSeconds()
+            MeasurementMode.DUAL_WEBCAM_RPPG_RR -> max(rppgEngine.elapsedSeconds(), rrEngine.elapsedSeconds())
+            MeasurementMode.RESPIRATORY_ONLY -> rrEngine.elapsedSeconds()
+        }
+
+        val dur = max(1.0, targetDurationSec)
+        val progress = (elapsed / dur).coerceIn(0.0, 1.0)
+        return DualVitalsSnapshot(
+            mode = mode,
+            elapsedSec = elapsed,
+            targetDurationSec = targetDurationSec,
+            progress = progress,
+            heartRate = hr,
+            respRate = rr
+        )
+    }
+
+    fun snapshotJson(forceRecompute: Boolean = false): String {
+        val snap = snapshot(forceRecompute)
+        val sb = StringBuilder(4096)
+        sb.append('{')
+        sb.append("\"mode\":\"").append(snap.mode.id).append("\",")
+        sb.append("\"elapsedSec\":").append(fmt2(snap.elapsedSec)).append(',')
+        sb.append("\"targetDurationSec\":").append(fmt2(snap.targetDurationSec)).append(',')
+        sb.append("\"progress\":").append(fmt3(snap.progress)).append(',')
+        sb.append("\"heartRate\":")
+        appendHrJson(sb, snap.heartRate)
+        sb.append(",\"respRate\":")
+        appendRrJson(sb, snap.respRate)
+        sb.append('}')
+        return sb.toString()
+    }
+
+    private fun appendHrJson(sb: StringBuilder, hr: HeartRateEstimate?) {
+        if (hr == null) {
+            sb.append("null")
+            return
+        }
+        sb.append('{')
+        sb.append("\"bpm\":").append(fmt2(hr.bpm)).append(',')
+        sb.append("\"snrDb\":").append(fmt2(hr.snrDb)).append(',')
+        sb.append("\"confidenceSqi\":").append(fmt3(hr.confidenceSqi)).append(',')
+        sb.append("\"qualityLevel\":\"").append(hr.qualityLevel.name).append("\",")
+        sb.append("\"effectiveFps\":").append(fmt2(hr.effectiveFps)).append(',')
+        sb.append("\"contactOk\":").append(hr.contactOk).append(',')
+        sb.append("\"selectedRoiIndex\":").append(hr.selectedRoiIndex).append(',')
+        sb.append("\"status\":\"").append(hr.status.name).append("\",")
+        sb.append("\"spectrumHz\":"); appendFloatArray(sb, hr.spectrumHz); sb.append(',')
+        sb.append("\"spectrumPower\":"); appendFloatArray(sb, hr.spectrumPower); sb.append(',')
+        sb.append("\"waveform\":"); appendFloatArray(sb, hr.waveform)
+        sb.append('}')
+    }
+
+    private fun appendRrJson(sb: StringBuilder, rr: RespRateEstimate?) {
+        if (rr == null) {
+            sb.append("null")
+            return
+        }
+        sb.append('{')
+        sb.append("\"breathsPerMin\":").append(fmt2(rr.breathsPerMin)).append(',')
+        sb.append("\"snrDb\":").append(fmt2(rr.snrDb)).append(',')
+        sb.append("\"confidenceSqi\":").append(fmt3(rr.confidenceSqi)).append(',')
+        sb.append("\"qualityLevel\":\"").append(rr.qualityLevel.name).append("\",")
+        sb.append("\"effectiveFps\":").append(fmt2(rr.effectiveFps)).append(',')
+        sb.append("\"rigidMotionFlag\":").append(rr.rigidMotionFlag).append(',')
+        sb.append("\"usedZeroCrossingFallback\":").append(rr.usedZeroCrossingFallback).append(',')
+        sb.append("\"status\":\"").append(rr.status.name).append("\",")
+        sb.append("\"spectrumHz\":"); appendFloatArray(sb, rr.spectrumHz); sb.append(',')
+        sb.append("\"spectrumPower\":"); appendFloatArray(sb, rr.spectrumPower); sb.append(',')
+        sb.append("\"waveform\":"); appendFloatArray(sb, rr.regionWaveforms.firstOrNull() ?: FloatArray(0))
+        sb.append('}')
+    }
+
+    private fun appendFloatArray(sb: StringBuilder, arr: FloatArray) {
+        sb.append('[')
+        for (i in arr.indices) {
+            if (i > 0) sb.append(',')
+            val v = arr[i]
+            if (v.isFinite()) sb.append(fmt3(v.toDouble())) else sb.append("0")
+        }
+        sb.append(']')
+    }
+
+    private fun fmt2(v: Double): String {
+        if (!v.isFinite()) return "0"
+        val scaled = (v * 100.0).roundToLong()
+        val sign = if (scaled < 0) "-" else ""
+        val absVal = if (scaled < 0) -scaled else scaled
+        val whole = absVal / 100
+        val frac = absVal % 100
+        val fracStr = if (frac < 10) "0$frac" else "$frac"
+        return "$sign$whole.$fracStr"
+    }
+
+    private fun fmt3(v: Double): String {
+        if (!v.isFinite()) return "0"
+        val scaled = (v * 1000.0).roundToLong()
+        val sign = if (scaled < 0) "-" else ""
+        val absVal = if (scaled < 0) -scaled else scaled
+        val whole = absVal / 1000
+        val frac = absVal % 1000
+        val fracStr = when {
+            frac < 10 -> "00$frac"
+            frac < 100 -> "0$frac"
+            else -> "$frac"
+        }
+        return "$sign$whole.$fracStr"
+    }
+}
