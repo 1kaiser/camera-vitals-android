@@ -28,6 +28,8 @@ import {
   toString1pkumu07cwy4m as toString,
   toDoubleOrNullkxwozihadygj as toDoubleOrNull,
   initMetadataForObject1cxne3s9w65el as initMetadataForObject,
+  round2mrvepag8eey0 as round,
+  IllegalArgumentException_init_$Create$i4126l9nkbuo as IllegalArgumentException_init_$Create$,
   coerceIn10f36k81le1mm as coerceIn_0,
   to2cs3ny02qtbcb as to,
   sort305ye3gxc8ix as sort,
@@ -47,10 +49,10 @@ import {
   substringiqarkczpya5m as substring,
   substring3saq8ornu0luv as substring_0,
   replace3le3ie7l9k8aq as replace,
-  round2mrvepag8eey0 as round,
 } from './kotlin-kotlin-stdlib.mjs';
 //region block: imports
 var imul = Math.imul;
+var hypot = Math.hypot;
 var log10 = Math.log10;
 //endregion
 //region block: pre-declaration
@@ -58,6 +60,8 @@ initMetadataForClass(BreathCounter, 'BreathCounter', BreathCounter);
 initMetadataForClass(EulerianRespRateEngine, 'EulerianRespRateEngine', EulerianRespRateEngine);
 initMetadataForClass(ProfileMatchResult, 'ProfileMatchResult');
 initMetadataForObject(FaceProfileMatcher, 'FaceProfileMatcher');
+initMetadataForClass(HeadPose, 'HeadPose');
+initMetadataForObject(HeadPoseMath, 'HeadPoseMath');
 initMetadataForClass(PpgHeartRateEngine, 'PpgHeartRateEngine', PpgHeartRateEngine);
 initMetadataForClass(RppgHeartRateEngine, 'RppgHeartRateEngine', RppgHeartRateEngine);
 initMetadataForClass(Biquad, 'Biquad');
@@ -1128,6 +1132,147 @@ var FaceProfileMatcher_instance;
 function FaceProfileMatcher_getInstance() {
   return FaceProfileMatcher_instance;
 }
+function HeadPose(yawDeg, pitchDeg, rollDeg, angularSpeedDegPerSec, motionGated, activeCheek, source) {
+  angularSpeedDegPerSec = angularSpeedDegPerSec === VOID ? 0.0 : angularSpeedDegPerSec;
+  motionGated = motionGated === VOID ? false : motionGated;
+  activeCheek = activeCheek === VOID ? 'BOTH' : activeCheek;
+  source = source === VOID ? 'mediapipe' : source;
+  this.e6_1 = yawDeg;
+  this.f6_1 = pitchDeg;
+  this.g6_1 = rollDeg;
+  this.h6_1 = angularSpeedDegPerSec;
+  this.i6_1 = motionGated;
+  this.j6_1 = activeCheek;
+  this.k6_1 = source;
+}
+protoOf(HeadPose).toString = function () {
+  return 'HeadPose(yawDeg=' + this.e6_1 + ', pitchDeg=' + this.f6_1 + ', rollDeg=' + this.g6_1 + ', angularSpeedDegPerSec=' + this.h6_1 + ', motionGated=' + this.i6_1 + ', activeCheek=' + this.j6_1 + ', source=' + this.k6_1 + ')';
+};
+function roundTenth($this, v) {
+  return round(v * 10.0) / 10.0;
+}
+function HeadPoseMath() {
+  this.l6_1 = 57.29577951308232;
+  this.m6_1 = 0.017453292519943295;
+  this.n6_1 = 12.0;
+  this.o6_1 = 26.0;
+  this.p6_1 = 22.0;
+  this.q6_1 = 38.0;
+  this.r6_1 = 30.0;
+  this.s6_1 = 50.0;
+}
+protoOf(HeadPoseMath).t6 = function (m, mirrorHorizontal, rowMajor, source) {
+  // Inline function 'kotlin.require' call
+  if (!(m.length >= 16)) {
+    var message = 'Expected 16-element 4x4 matrix, got ' + m.length;
+    throw IllegalArgumentException_init_$Create$(toString(message));
+  }
+  var tmp;
+  if (rowMajor == null) {
+    // Inline function 'kotlin.math.abs' call
+    var x = m[11];
+    var tmp_0 = Math.abs(x);
+    // Inline function 'kotlin.math.abs' call
+    var x_0 = m[14];
+    tmp = tmp_0 > Math.abs(x_0) + 0.5;
+  } else {
+    tmp = rowMajor;
+  }
+  var isRowMajor = tmp;
+  var r00;
+  var r01;
+  var r02;
+  var r11;
+  var r12;
+  var r22;
+  if (isRowMajor) {
+    r00 = m[0];
+    r01 = m[1];
+    r02 = m[2];
+    r11 = m[5];
+    r12 = m[6];
+    r22 = m[10];
+  } else {
+    r00 = m[0];
+    r01 = m[4];
+    r02 = m[8];
+    r11 = m[5];
+    r12 = m[9];
+    r22 = m[10];
+  }
+  var tmp0 = r02;
+  var tmp0_0 = r12;
+  // Inline function 'kotlin.math.hypot' call
+  var y = r22;
+  // Inline function 'kotlin.math.atan2' call
+  var x_1 = hypot(tmp0_0, y);
+  var rawYaw = Math.atan2(tmp0, x_1) * 57.29577951308232;
+  var tmp0_1 = r12;
+  var tmp0_2 = r02;
+  // Inline function 'kotlin.math.hypot' call
+  var y_0 = r22;
+  // Inline function 'kotlin.math.atan2' call
+  var x_2 = hypot(tmp0_2, y_0);
+  var rawPitch = Math.atan2(tmp0_1, x_2) * 57.29577951308232;
+  var tmp_1;
+  var tmp0_3 = r01;
+  // Inline function 'kotlin.math.hypot' call
+  var y_1 = r11;
+  if (hypot(tmp0_3, y_1) > 1.0E-5) {
+    var tmp0_4 = r01;
+    // Inline function 'kotlin.math.atan2' call
+    var x_3 = r11;
+    tmp_1 = Math.atan2(tmp0_4, x_3) * 57.29577951308232;
+  } else {
+    // Inline function 'kotlin.math.atan2' call
+    var y_2 = r00;
+    tmp_1 = Math.atan2(y_2, 1.0) * 57.29577951308232;
+  }
+  var rawRoll = tmp_1;
+  var yaw = mirrorHorizontal ? -rawYaw : rawYaw;
+  var pitch = rawPitch;
+  var roll = mirrorHorizontal ? -rawRoll : rawRoll;
+  var tmp_2 = roundTenth(this, yaw);
+  var tmp_3 = roundTenth(this, pitch);
+  var tmp_4 = roundTenth(this, roll);
+  var tmp_5;
+  // Inline function 'kotlin.math.abs' call
+  if (Math.abs(yaw) > 38.0) {
+    tmp_5 = true;
+  } else {
+    // Inline function 'kotlin.math.abs' call
+    tmp_5 = Math.abs(pitch) > 30.0;
+  }
+  return new HeadPose(tmp_2, tmp_3, tmp_4, 0.0, tmp_5, this.u6(yaw), source);
+};
+protoOf(HeadPoseMath).v6 = function (m, mirrorHorizontal, rowMajor, source, $super) {
+  mirrorHorizontal = mirrorHorizontal === VOID ? false : mirrorHorizontal;
+  rowMajor = rowMajor === VOID ? null : rowMajor;
+  source = source === VOID ? 'mediapipe' : source;
+  return $super === VOID ? this.t6(m, mirrorHorizontal, rowMajor, source) : $super.t6.call(this, m, mirrorHorizontal, rowMajor, source);
+};
+protoOf(HeadPoseMath).u6 = function (yawDeg) {
+  return yawDeg > 12.0 ? 'LEFT_CHEEK' : yawDeg < -12.0 ? 'RIGHT_CHEEK' : 'BOTH';
+};
+protoOf(HeadPoseMath).w6 = function (pose) {
+  if (pose == null)
+    return false;
+  var tmp;
+  // Inline function 'kotlin.math.abs' call
+  var x = pose.e6_1;
+  if (Math.abs(x) > 26.0) {
+    tmp = true;
+  } else {
+    // Inline function 'kotlin.math.abs' call
+    var x_0 = pose.f6_1;
+    tmp = Math.abs(x_0) > 22.0;
+  }
+  return tmp;
+};
+var HeadPoseMath_instance;
+function HeadPoseMath_getInstance() {
+  return HeadPoseMath_instance;
+}
 function weightedPpgChannel($this, rgb) {
   var r = rgb[0];
   var g = rgb[1];
@@ -1140,49 +1285,49 @@ function weightedPpgChannel($this, rgb) {
   return tmp;
 }
 function PpgHeartRateEngine() {
-  this.e6_1 = new TimeSeriesResampler(8, 45.0);
-  this.f6_1 = false;
-  this.g6_1 = 0;
-  this.h6_1 = 0;
+  this.x6_1 = new TimeSeriesResampler(8, 45.0);
+  this.y6_1 = false;
+  this.z6_1 = 0;
+  this.a7_1 = 0;
 }
 protoOf(PpgHeartRateEngine).v3 = function () {
-  this.e6_1.o1();
-  this.f6_1 = false;
-  this.g6_1 = 0;
-  this.h6_1 = 0;
+  this.x6_1.o1();
+  this.y6_1 = false;
+  this.z6_1 = 0;
+  this.a7_1 = 0;
 };
 protoOf(PpgHeartRateEngine).v4 = function () {
-  return this.e6_1.v4();
+  return this.x6_1.v4();
 };
-protoOf(PpgHeartRateEngine).i6 = function (timestampMs, fullRgb, leftRgb, rightRgb, topRgb, bottomRgb) {
+protoOf(PpgHeartRateEngine).b7 = function (timestampMs, fullRgb, leftRgb, rightRgb, topRgb, bottomRgb) {
   var r = fullRgb[0];
   var g = fullRgb[1];
   var b = fullRgb[2];
-  this.h6_1 = this.h6_1 + 1 | 0;
+  this.a7_1 = this.a7_1 + 1 | 0;
   var notClippedAll = !(r > 253.5 && g > 253.5 && b > 253.5);
   var fingerDominantRed = r > 35.0 && (r > 1.18 * b || r > 1.18 * g) && notClippedAll;
-  this.f6_1 = fingerDominantRed;
+  this.y6_1 = fingerDominantRed;
   if (!fingerDominantRed) {
     return false;
   }
   // Inline function 'kotlin.doubleArrayOf' call
   var vals = new Float64Array([weightedPpgChannel(this, fullRgb), weightedPpgChannel(this, leftRgb), weightedPpgChannel(this, rightRgb), weightedPpgChannel(this, topRgb), weightedPpgChannel(this, bottomRgb), r, g, b]);
-  var added = this.e6_1.x4(timestampMs, vals);
+  var added = this.x6_1.x4(timestampMs, vals);
   if (added) {
-    this.g6_1 = this.g6_1 + 1 | 0;
+    this.z6_1 = this.z6_1 + 1 | 0;
   }
   return added;
 };
 protoOf(PpgHeartRateEngine).y4 = function (targetDurationSec) {
-  var elapsed = this.e6_1.v4();
-  var fps = this.e6_1.z4();
-  if (!this.f6_1 && this.g6_1 < 30) {
+  var elapsed = this.x6_1.v4();
+  var fps = this.x6_1.z4();
+  if (!this.y6_1 && this.z6_1 < 30) {
     return new HeartRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), fps, false, 0, VitalStatus_WAITING_CONTACT_getInstance(), new Float32Array(0), new Float32Array(0), new Float32Array(0));
   }
-  var tmp0_elvis_lhs = this.e6_1.a5(30.0, targetDurationSec);
+  var tmp0_elvis_lhs = this.x6_1.a5(30.0, targetDurationSec);
   var tmp;
   if (tmp0_elvis_lhs == null) {
-    return new HeartRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), fps, this.f6_1, 0, VitalStatus_STABILIZING_getInstance(), new Float32Array(0), new Float32Array(0), new Float32Array(0));
+    return new HeartRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), fps, this.y6_1, 0, VitalStatus_STABILIZING_getInstance(), new Float32Array(0), new Float32Array(0), new Float32Array(0));
   } else {
     tmp = tmp0_elvis_lhs;
   }
@@ -1191,7 +1336,7 @@ protoOf(PpgHeartRateEngine).y4 = function (targetDurationSec) {
   var minSamplesForEstimate = numberToInt(6.0 * fs);
   if (resampled.c5_1 < minSamplesForEstimate) {
     var previewWave = SignalFilters_instance.h5(SignalFilters_instance.g5(resampled.b5_1[0]));
-    return new HeartRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), resampled.e5_1, this.f6_1, 0, VitalStatus_STABILIZING_getInstance(), new Float32Array(0), new Float32Array(0), previewWave);
+    return new HeartRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), resampled.e5_1, this.y6_1, 0, VitalStatus_STABILIZING_getInstance(), new Float32Array(0), new Float32Array(0), previewWave);
   }
   var bestRoiIdx = 0;
   var bestSnrDb = -Infinity;
@@ -1270,13 +1415,13 @@ protoOf(PpgHeartRateEngine).y4 = function (targetDurationSec) {
      while (inductionVariable < 5);
   // Inline function 'kotlin.collections.isEmpty' call
   if (bestPower.length === 0) {
-    return new HeartRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), resampled.e5_1, this.f6_1, 0, VitalStatus_LOW_QUALITY_getInstance(), new Float32Array(0), new Float32Array(0), new Float32Array(0));
+    return new HeartRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), resampled.e5_1, this.y6_1, 0, VitalStatus_LOW_QUALITY_getInstance(), new Float32Array(0), new Float32Array(0), new Float32Array(0));
   }
   var _destruct__k2r9zo = SignalFilters_instance.p5(bestPower, bestDf, 0.6666666666666666, 3.5);
   var specHz = _destruct__k2r9zo.m3();
   var specPwr = _destruct__k2r9zo.n3();
-  var status = !this.f6_1 ? VitalStatus_WAITING_CONTACT_getInstance() : bestSnrDb < 0.0 && elapsed >= 10.0 ? VitalStatus_LOW_QUALITY_getInstance() : elapsed >= targetDurationSec ? VitalStatus_COMPLETE_getInstance() : VitalStatus_MEASURING_getInstance();
-  return new HeartRateEstimate(bestBpm, bestSnrDb, bestSqi, qualityFromSqi(bestSqi), resampled.e5_1, this.f6_1, bestRoiIdx, status, specHz, specPwr, SignalFilters_instance.h5(bestFiltered));
+  var status = !this.y6_1 ? VitalStatus_WAITING_CONTACT_getInstance() : bestSnrDb < 0.0 && elapsed >= 10.0 ? VitalStatus_LOW_QUALITY_getInstance() : elapsed >= targetDurationSec ? VitalStatus_COMPLETE_getInstance() : VitalStatus_MEASURING_getInstance();
+  return new HeartRateEstimate(bestBpm, bestSnrDb, bestSqi, qualityFromSqi(bestSqi), resampled.e5_1, this.y6_1, bestRoiIdx, status, specHz, specPwr, SignalFilters_instance.h5(bestFiltered));
 };
 function computePosSignal($this, r, g, b, windowLen) {
   var n = r.length;
@@ -1298,13 +1443,13 @@ function computePosSignal($this, r, g, b, windowLen) {
       inductionVariable = inductionVariable + 1 | 0;
       var end = t + wLen | 0;
       // Inline function 'kotlin.math.max' call
-      var a = SignalFilters_instance.j6(r, t, end);
+      var a = SignalFilters_instance.c7(r, t, end);
       var mr = Math.max(a, 1.0E-6);
       // Inline function 'kotlin.math.max' call
-      var a_0 = SignalFilters_instance.j6(g, t, end);
+      var a_0 = SignalFilters_instance.c7(g, t, end);
       var mg = Math.max(a_0, 1.0E-6);
       // Inline function 'kotlin.math.max' call
-      var a_1 = SignalFilters_instance.j6(b, t, end);
+      var a_1 = SignalFilters_instance.c7(b, t, end);
       var mb = Math.max(a_1, 1.0E-6);
       var inductionVariable_0 = 0;
       if (inductionVariable_0 < wLen)
@@ -1352,13 +1497,13 @@ function computePosSignal($this, r, g, b, windowLen) {
 function computeChromSignal($this, r, g, b, fs) {
   var n = r.length;
   // Inline function 'kotlin.math.max' call
-  var a = SignalFilters_instance.k6(r);
+  var a = SignalFilters_instance.d7(r);
   var mr = Math.max(a, 1.0E-6);
   // Inline function 'kotlin.math.max' call
-  var a_0 = SignalFilters_instance.k6(g);
+  var a_0 = SignalFilters_instance.d7(g);
   var mg = Math.max(a_0, 1.0E-6);
   // Inline function 'kotlin.math.max' call
-  var a_1 = SignalFilters_instance.k6(b);
+  var a_1 = SignalFilters_instance.d7(b);
   var mb = Math.max(a_1, 1.0E-6);
   var xs = new Float64Array(n);
   var ys = new Float64Array(n);
@@ -1388,38 +1533,38 @@ function computeChromSignal($this, r, g, b, fs) {
     tmp_0 = tmp_0 + 1 | 0;
   }
   var out = tmp_1;
-  return SignalFilters_instance.l6(out);
+  return SignalFilters_instance.e7(out);
 }
 function RppgHeartRateEngine() {
-  this.m6_1 = new TimeSeriesResampler(3, 45.0);
-  this.n6_1 = false;
-  this.o6_1 = 0;
+  this.f7_1 = new TimeSeriesResampler(3, 45.0);
+  this.g7_1 = false;
+  this.h7_1 = 0;
 }
 protoOf(RppgHeartRateEngine).v3 = function () {
-  this.m6_1.o1();
-  this.n6_1 = false;
-  this.o6_1 = 0;
+  this.f7_1.o1();
+  this.g7_1 = false;
+  this.h7_1 = 0;
 };
 protoOf(RppgHeartRateEngine).v4 = function () {
-  return this.m6_1.v4();
+  return this.f7_1.v4();
 };
-protoOf(RppgHeartRateEngine).p6 = function (timestampMs, r, g, b) {
+protoOf(RppgHeartRateEngine).i7 = function (timestampMs, r, g, b) {
   var skinValid = r > 18.0 && g > 14.0 && b > 8.0 && !(r > 253.0 && g > 253.0 && b > 253.0);
-  this.n6_1 = skinValid;
+  this.g7_1 = skinValid;
   if (!skinValid)
     return false;
-  this.o6_1 = this.o6_1 + 1 | 0;
+  this.h7_1 = this.h7_1 + 1 | 0;
   // Inline function 'kotlin.doubleArrayOf' call
   var tmp$ret$0 = new Float64Array([r, g, b]);
-  return this.m6_1.x4(timestampMs, tmp$ret$0);
+  return this.f7_1.x4(timestampMs, tmp$ret$0);
 };
 protoOf(RppgHeartRateEngine).y4 = function (targetDurationSec) {
-  var elapsed = this.m6_1.v4();
-  var fps = this.m6_1.z4();
-  var tmp0_elvis_lhs = this.m6_1.a5(30.0, targetDurationSec);
+  var elapsed = this.f7_1.v4();
+  var fps = this.f7_1.z4();
+  var tmp0_elvis_lhs = this.f7_1.a5(30.0, targetDurationSec);
   var tmp;
   if (tmp0_elvis_lhs == null) {
-    return new HeartRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), fps, this.n6_1, 0, this.n6_1 ? VitalStatus_STABILIZING_getInstance() : VitalStatus_WAITING_CONTACT_getInstance(), new Float32Array(0), new Float32Array(0), new Float32Array(0));
+    return new HeartRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), fps, this.g7_1, 0, this.g7_1 ? VitalStatus_STABILIZING_getInstance() : VitalStatus_WAITING_CONTACT_getInstance(), new Float32Array(0), new Float32Array(0), new Float32Array(0));
   } else {
     tmp = tmp0_elvis_lhs;
   }
@@ -1427,7 +1572,7 @@ protoOf(RppgHeartRateEngine).y4 = function (targetDurationSec) {
   var fs = 30.0;
   var n = resampled.c5_1;
   if (n < numberToInt(6.0 * fs)) {
-    return new HeartRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), resampled.e5_1, this.n6_1, 0, VitalStatus_STABILIZING_getInstance(), new Float32Array(0), new Float32Array(0), SignalFilters_instance.h5(SignalFilters_instance.g5(resampled.b5_1[1])));
+    return new HeartRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), resampled.e5_1, this.g7_1, 0, VitalStatus_STABILIZING_getInstance(), new Float32Array(0), new Float32Array(0), SignalFilters_instance.h5(SignalFilters_instance.g5(resampled.b5_1[1])));
   }
   var r = resampled.b5_1[0];
   var g = resampled.b5_1[1];
@@ -1484,17 +1629,17 @@ protoOf(RppgHeartRateEngine).y4 = function (targetDurationSec) {
   var _destruct__k2r9zo = SignalFilters_instance.p5(posPower, df, 0.6666666666666666, 3.5);
   var specHz = _destruct__k2r9zo.m3();
   var specPwr = _destruct__k2r9zo.n3();
-  var status = !this.n6_1 ? VitalStatus_WAITING_CONTACT_getInstance() : adjSqi < 0.28 && elapsed >= 10.0 ? VitalStatus_LOW_QUALITY_getInstance() : elapsed >= targetDurationSec ? VitalStatus_COMPLETE_getInstance() : VitalStatus_MEASURING_getInstance();
-  return new HeartRateEstimate(posBpm, snrRes.n5_1, adjSqi, qualityFromSqi(adjSqi), resampled.e5_1, this.n6_1, 0, status, specHz, specPwr, SignalFilters_instance.h5(posFiltered));
+  var status = !this.g7_1 ? VitalStatus_WAITING_CONTACT_getInstance() : adjSqi < 0.28 && elapsed >= 10.0 ? VitalStatus_LOW_QUALITY_getInstance() : elapsed >= targetDurationSec ? VitalStatus_COMPLETE_getInstance() : VitalStatus_MEASURING_getInstance();
+  return new HeartRateEstimate(posBpm, snrRes.n5_1, adjSqi, qualityFromSqi(adjSqi), resampled.e5_1, this.g7_1, 0, status, specHz, specPwr, SignalFilters_instance.h5(posFiltered));
 };
 function Biquad(b0, b1, b2, a1, a2) {
-  this.q6_1 = b0;
-  this.r6_1 = b1;
-  this.s6_1 = b2;
-  this.t6_1 = a1;
-  this.u6_1 = a2;
+  this.j7_1 = b0;
+  this.k7_1 = b1;
+  this.l7_1 = b2;
+  this.m7_1 = a1;
+  this.n7_1 = a2;
 }
-protoOf(Biquad).v6 = function (x) {
+protoOf(Biquad).o7 = function (x) {
   var y = new Float64Array(x.length);
   var z1 = 0.0;
   var z2 = 0.0;
@@ -1505,9 +1650,9 @@ protoOf(Biquad).v6 = function (x) {
       var i = inductionVariable;
       inductionVariable = inductionVariable + 1 | 0;
       var xi = x[i];
-      var yi = this.q6_1 * xi + z1;
-      z1 = this.r6_1 * xi - this.t6_1 * yi + z2;
-      z2 = this.s6_1 * xi - this.u6_1 * yi;
+      var yi = this.j7_1 * xi + z1;
+      z1 = this.k7_1 * xi - this.m7_1 * yi + z2;
+      z2 = this.l7_1 * xi - this.n7_1 * yi;
       y[i] = yi;
     }
      while (inductionVariable <= last);
@@ -1665,7 +1810,7 @@ protoOf(SignalFilters).i5 = function (x, multiplier, maWindow) {
      while (inductionVariable_0 < n);
   return this.g5(out);
 };
-protoOf(SignalFilters).l6 = function (x, multiplier, maWindow, $super) {
+protoOf(SignalFilters).e7 = function (x, multiplier, maWindow, $super) {
   multiplier = multiplier === VOID ? 3.0 : multiplier;
   maWindow = maWindow === VOID ? 15 : maWindow;
   return $super === VOID ? this.i5(x, multiplier, maWindow) : $super.i5.call(this, x, multiplier, maWindow);
@@ -1711,7 +1856,7 @@ protoOf(SignalFilters).j5 = function (x, fs, lowHz, highHz) {
       padded[(padLen + n | 0) + i_1 | 0] = 2.0 * xLast - x[(n - 2 | 0) - i_1 | 0];
     }
      while (inductionVariable_1 < padLen);
-  var fwd = lpf.v6(hpf.v6(padded));
+  var fwd = lpf.o7(hpf.o7(padded));
   var tmp_0 = 0;
   var tmp_1 = new Float64Array(paddedLen);
   while (tmp_0 < paddedLen) {
@@ -1720,7 +1865,7 @@ protoOf(SignalFilters).j5 = function (x, fs, lowHz, highHz) {
     tmp_0 = tmp_0 + 1 | 0;
   }
   var revIn = tmp_1;
-  var revOut = lpf.v6(hpf.v6(revIn));
+  var revOut = lpf.o7(hpf.o7(revIn));
   var out = new Float64Array(n);
   var inductionVariable_2 = 0;
   if (inductionVariable_2 < n)
@@ -1732,7 +1877,7 @@ protoOf(SignalFilters).j5 = function (x, fs, lowHz, highHz) {
      while (inductionVariable_2 < n);
   return out;
 };
-protoOf(SignalFilters).w6 = function (n) {
+protoOf(SignalFilters).p7 = function (n) {
   var p = 1;
   while (p < n)
     p = p << 1;
@@ -1741,7 +1886,7 @@ protoOf(SignalFilters).w6 = function (n) {
 protoOf(SignalFilters).k5 = function (x, minFftSize) {
   var n = x.length;
   // Inline function 'kotlin.math.max' call
-  var b = this.w6(n);
+  var b = this.p7(n);
   var fftSize = Math.max(minFftSize, b);
   var re = new Float64Array(fftSize);
   var im = new Float64Array(fftSize);
@@ -1761,7 +1906,7 @@ protoOf(SignalFilters).k5 = function (x, minFftSize) {
   } else if (n === 1) {
     re[0] = x[0];
   }
-  this.x6(re, im);
+  this.q7(re, im);
   var half = fftSize / 2 | 0;
   var power = new Float64Array(half + 1 | 0);
   // Inline function 'kotlin.math.max' call
@@ -1777,7 +1922,7 @@ protoOf(SignalFilters).k5 = function (x, minFftSize) {
      while (!(k === half));
   return power;
 };
-protoOf(SignalFilters).x6 = function (re, im) {
+protoOf(SignalFilters).q7 = function (re, im) {
   var n = re.length;
   var j = 0;
   var inductionVariable = 1;
@@ -1911,7 +2056,7 @@ protoOf(SignalFilters).m5 = function (power, df, peakHz, bandMinHz, bandMaxHz, h
   var sqi = coerceIn((snrDb + 6.0) / 16.0, 0.0, 1.0);
   return new SnrResult(snrDb, sqi);
 };
-protoOf(SignalFilters).y6 = function (power, df, minHz, maxHz, maxBins) {
+protoOf(SignalFilters).r7 = function (power, df, minHz, maxHz, maxBins) {
   // Inline function 'kotlin.math.max' call
   var b = numberToInt(minHz / df);
   var kStart = Math.max(0, b);
@@ -1957,9 +2102,9 @@ protoOf(SignalFilters).y6 = function (power, df, minHz, maxHz, maxBins) {
 };
 protoOf(SignalFilters).p5 = function (power, df, minHz, maxHz, maxBins, $super) {
   maxBins = maxBins === VOID ? 96 : maxBins;
-  return $super === VOID ? this.y6(power, df, minHz, maxHz, maxBins) : $super.y6.call(this, power, df, minHz, maxHz, maxBins);
+  return $super === VOID ? this.r7(power, df, minHz, maxHz, maxBins) : $super.r7.call(this, power, df, minHz, maxHz, maxBins);
 };
-protoOf(SignalFilters).z6 = function (x, maxSamples) {
+protoOf(SignalFilters).s7 = function (x, maxSamples) {
   // Inline function 'kotlin.collections.isEmpty' call
   if (x.length === 0)
     return new Float32Array(0);
@@ -2005,9 +2150,9 @@ protoOf(SignalFilters).z6 = function (x, maxSamples) {
 };
 protoOf(SignalFilters).h5 = function (x, maxSamples, $super) {
   maxSamples = maxSamples === VOID ? 240 : maxSamples;
-  return $super === VOID ? this.z6(x, maxSamples) : $super.z6.call(this, x, maxSamples);
+  return $super === VOID ? this.s7(x, maxSamples) : $super.s7.call(this, x, maxSamples);
 };
-protoOf(SignalFilters).j6 = function (x, from, to) {
+protoOf(SignalFilters).c7 = function (x, from, to) {
   // Inline function 'kotlin.math.max' call
   var b = to - from | 0;
   var count = Math.max(1, b);
@@ -2022,16 +2167,16 @@ protoOf(SignalFilters).j6 = function (x, from, to) {
      while (inductionVariable < to);
   return s / count;
 };
-protoOf(SignalFilters).k6 = function (x, from, to, $super) {
+protoOf(SignalFilters).d7 = function (x, from, to, $super) {
   from = from === VOID ? 0 : from;
   to = to === VOID ? x.length : to;
-  return $super === VOID ? this.j6(x, from, to) : $super.j6.call(this, x, from, to);
+  return $super === VOID ? this.c7(x, from, to) : $super.c7.call(this, x, from, to);
 };
-protoOf(SignalFilters).a7 = function (x, from, to) {
+protoOf(SignalFilters).t7 = function (x, from, to) {
   // Inline function 'kotlin.math.max' call
   var b = to - from | 0;
   var count = Math.max(1, b);
-  var m = this.j6(x, from, to);
+  var m = this.c7(x, from, to);
   var s = 0.0;
   var inductionVariable = from;
   if (inductionVariable < to)
@@ -2049,7 +2194,7 @@ protoOf(SignalFilters).a7 = function (x, from, to) {
 protoOf(SignalFilters).x3 = function (x, from, to, $super) {
   from = from === VOID ? 0 : from;
   to = to === VOID ? x.length : to;
-  return $super === VOID ? this.a7(x, from, to) : $super.a7.call(this, x, from, to);
+  return $super === VOID ? this.t7(x, from, to) : $super.t7.call(this, x, from, to);
 };
 var SignalFilters_instance;
 function SignalFilters_getInstance() {
@@ -2099,79 +2244,79 @@ function estimateZeroCrossingRr_0($this, x, fs) {
   return 60.0 * (crossings - 1 | 0) / spanSec;
 }
 function ThermalRespRateEngine() {
-  this.b7_1 = new TimeSeriesResampler(2, 45.0);
-  this.c7_1 = 0.0;
-  this.d7_1 = 0.0;
-  this.e7_1 = 0.0;
-  this.f7_1 = NaN;
-  this.g7_1 = false;
-  this.h7_1 = 0.0;
-  this.i7_1 = false;
-  this.j7_1 = false;
-  this.k7_1 = new BreathCounter(true);
+  this.u7_1 = new TimeSeriesResampler(2, 45.0);
+  this.v7_1 = 0.0;
+  this.w7_1 = 0.0;
+  this.x7_1 = 0.0;
+  this.y7_1 = NaN;
+  this.z7_1 = false;
+  this.a8_1 = 0.0;
+  this.b8_1 = false;
+  this.c8_1 = false;
+  this.d8_1 = new BreathCounter(true);
 }
 protoOf(ThermalRespRateEngine).v3 = function () {
-  this.b7_1.o1();
-  this.c7_1 = 0.0;
-  this.d7_1 = 0.0;
-  this.e7_1 = 0.0;
-  this.f7_1 = NaN;
-  this.g7_1 = false;
-  this.h7_1 = 0.0;
-  this.i7_1 = false;
-  this.j7_1 = false;
-  this.k7_1.v3();
+  this.u7_1.o1();
+  this.v7_1 = 0.0;
+  this.w7_1 = 0.0;
+  this.x7_1 = 0.0;
+  this.y7_1 = NaN;
+  this.z7_1 = false;
+  this.a8_1 = 0.0;
+  this.b8_1 = false;
+  this.c8_1 = false;
+  this.d8_1.v3();
 };
 protoOf(ThermalRespRateEngine).v4 = function () {
-  return this.b7_1.v4();
+  return this.u7_1.v4();
 };
-protoOf(ThermalRespRateEngine).l7 = function () {
-  return this.b7_1.m7() > 0;
+protoOf(ThermalRespRateEngine).e8 = function () {
+  return this.u7_1.f8() > 0;
 };
-protoOf(ThermalRespRateEngine).n7 = function (timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC, motionGated) {
+protoOf(ThermalRespRateEngine).g8 = function (timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC, motionGated) {
   if (!isFinite(roiMeanTempC))
     return false;
-  this.j7_1 = motionGated;
+  this.c8_1 = motionGated;
   var rawDiff = isFinite(refMeanTempC) ? roiMeanTempC - refMeanTempC : roiMeanTempC;
   var tmp;
-  if (motionGated && this.i7_1) {
-    tmp = this.h7_1;
+  if (motionGated && this.b8_1) {
+    tmp = this.a8_1;
   } else {
-    this.h7_1 = rawDiff;
-    this.i7_1 = true;
+    this.a8_1 = rawDiff;
+    this.b8_1 = true;
     tmp = rawDiff;
   }
   var diffTemp = tmp;
   if (!motionGated) {
     var tmp_0;
-    if (isFinite(this.f7_1)) {
+    if (isFinite(this.y7_1)) {
       // Inline function 'kotlin.math.abs' call
-      var x = roiMeanTempC - this.f7_1;
+      var x = roiMeanTempC - this.y7_1;
       tmp_0 = Math.abs(x) > 1.5;
     } else {
       tmp_0 = false;
     }
     if (tmp_0) {
-      this.g7_1 = true;
+      this.z7_1 = true;
     }
-    this.f7_1 = roiMeanTempC;
+    this.y7_1 = roiMeanTempC;
   }
-  this.c7_1 = roiMeanTempC;
+  this.v7_1 = roiMeanTempC;
   if (isFinite(minTempC))
-    this.d7_1 = minTempC;
+    this.w7_1 = minTempC;
   if (isFinite(maxTempC))
-    this.e7_1 = maxTempC;
+    this.x7_1 = maxTempC;
   // Inline function 'kotlin.doubleArrayOf' call
   var tmp$ret$1 = new Float64Array([diffTemp, roiMeanTempC]);
-  return this.b7_1.x4(timestampMs, tmp$ret$1);
+  return this.u7_1.x4(timestampMs, tmp$ret$1);
 };
 protoOf(ThermalRespRateEngine).y4 = function (targetDurationSec) {
-  var elapsed = this.b7_1.v4();
-  var fps = this.b7_1.z4();
-  var tmp0_elvis_lhs = this.b7_1.a5(30.0, targetDurationSec);
+  var elapsed = this.u7_1.v4();
+  var fps = this.u7_1.z4();
+  var tmp0_elvis_lhs = this.u7_1.a5(30.0, targetDurationSec);
   var tmp;
   if (tmp0_elvis_lhs == null) {
-    return new ThermalRespRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), fps, this.c7_1, 0.0, this.d7_1, this.e7_1, this.g7_1, false, this.b7_1.m7() === 0 ? VitalStatus_WAITING_CONTACT_getInstance() : VitalStatus_STABILIZING_getInstance(), new Float32Array(0), new Float32Array(0), new Float32Array(0));
+    return new ThermalRespRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), fps, this.v7_1, 0.0, this.w7_1, this.x7_1, this.z7_1, false, this.u7_1.f8() === 0 ? VitalStatus_WAITING_CONTACT_getInstance() : VitalStatus_STABILIZING_getInstance(), new Float32Array(0), new Float32Array(0), new Float32Array(0));
   } else {
     tmp = tmp0_elvis_lhs;
   }
@@ -2180,7 +2325,7 @@ protoOf(ThermalRespRateEngine).y4 = function (targetDurationSec) {
   var n = resampled.c5_1;
   var minSamples = numberToInt(8.0 * fs);
   if (n < minSamples) {
-    return new ThermalRespRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), resampled.e5_1, this.c7_1, 0.0, this.d7_1, this.e7_1, this.g7_1, false, VitalStatus_STABILIZING_getInstance(), new Float32Array(0), new Float32Array(0), SignalFilters_instance.h5(SignalFilters_instance.g5(resampled.b5_1[0])));
+    return new ThermalRespRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), resampled.e5_1, this.v7_1, 0.0, this.w7_1, this.x7_1, this.z7_1, false, VitalStatus_STABILIZING_getInstance(), new Float32Array(0), new Float32Array(0), SignalFilters_instance.h5(SignalFilters_instance.g5(resampled.b5_1[0])));
   }
   var detrended = SignalFilters_instance.g5(resampled.b5_1[0]);
   var clamped = SignalFilters_instance.i5(detrended, 3.0, 15);
@@ -2189,9 +2334,9 @@ protoOf(ThermalRespRateEngine).y4 = function (targetDurationSec) {
   var swingC = computePeakToPeakSwing(this, filtered);
   var previewWave = SignalFilters_instance.h5(filtered);
   if (stdC < 0.015) {
-    return new ThermalRespRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), resampled.e5_1, this.c7_1, swingC, this.d7_1, this.e7_1, this.g7_1, false, VitalStatus_LOW_QUALITY_getInstance(), new Float32Array(0), new Float32Array(0), previewWave, this.k7_1.q3_1, BreathPhase_IDLE_getInstance(), this.k7_1.s3_1);
+    return new ThermalRespRateEstimate(0.0, -20.0, 0.0, SignalQualityLevel_POOR_getInstance(), resampled.e5_1, this.v7_1, swingC, this.w7_1, this.x7_1, this.z7_1, false, VitalStatus_LOW_QUALITY_getInstance(), new Float32Array(0), new Float32Array(0), previewWave, this.d8_1.q3_1, BreathPhase_IDLE_getInstance(), this.d8_1.s3_1);
   }
-  this.k7_1.w3(resampled.f5_1, fs, filtered, 0.015, this.j7_1);
+  this.d8_1.w3(resampled.f5_1, fs, filtered, 0.015, this.c8_1);
   var power = SignalFilters_instance.k5(filtered, 4096);
   var fftSize = imul(power.length - 1 | 0, 2);
   var df = fs / fftSize;
@@ -2237,11 +2382,11 @@ protoOf(ThermalRespRateEngine).y4 = function (targetDurationSec) {
   var specHz = _destruct__k2r9zo.m3();
   var specPwr = _destruct__k2r9zo.n3();
   var status = snrRes.o5_1 < 0.25 && elapsed >= 12.0 ? VitalStatus_LOW_QUALITY_getInstance() : elapsed >= targetDurationSec ? VitalStatus_COMPLETE_getInstance() : VitalStatus_MEASURING_getInstance();
-  return new ThermalRespRateEstimate(finalRr, snrRes.n5_1, snrRes.o5_1, qualityFromSqi(snrRes.o5_1), resampled.e5_1, this.c7_1, swingC, this.d7_1, this.e7_1, this.g7_1, usedZc, status, specHz, specPwr, previewWave, this.k7_1.q3_1, this.k7_1.r3_1, this.k7_1.s3_1);
+  return new ThermalRespRateEstimate(finalRr, snrRes.n5_1, snrRes.o5_1, qualityFromSqi(snrRes.o5_1), resampled.e5_1, this.v7_1, swingC, this.w7_1, this.x7_1, this.z7_1, usedZc, status, specHz, specPwr, previewWave, this.d8_1.q3_1, this.d8_1.r3_1, this.d8_1.s3_1);
 };
 function Sample(timestampMs, values) {
-  this.o7_1 = timestampMs;
-  this.p7_1 = values;
+  this.h8_1 = timestampMs;
+  this.i8_1 = values;
 }
 function ResampledResult(channels, uniformCount, durationSec, effectiveFps, windowStartMs) {
   windowStartMs = windowStartMs === VOID ? 0.0 : windowStartMs;
@@ -2267,13 +2412,13 @@ protoOf(TimeSeriesResampler).o1 = function () {
   this.t4_1 = -Infinity;
   this.u4_1 = 0.0;
 };
-protoOf(TimeSeriesResampler).m7 = function () {
+protoOf(TimeSeriesResampler).f8 = function () {
   return this.s4_1.m();
 };
 protoOf(TimeSeriesResampler).v4 = function () {
   if (this.s4_1.m() < 2)
     return 0.0;
-  return (last(this.s4_1).o7_1 - first(this.s4_1).o7_1) / 1000.0;
+  return (last(this.s4_1).h8_1 - first(this.s4_1).h8_1) / 1000.0;
 };
 protoOf(TimeSeriesResampler).z4 = function () {
   var elapsed = this.v4();
@@ -2308,7 +2453,7 @@ protoOf(TimeSeriesResampler).x4 = function (timestampMs, values) {
   var tmp$ret$1 = values.slice();
   this.s4_1.a1(new Sample(timestampMs, tmp$ret$1));
   var cutoffMs = timestampMs - this.r4_1 * 1000.0;
-  while (this.s4_1.m() > 2 && first(this.s4_1).o7_1 < cutoffMs) {
+  while (this.s4_1.m() > 2 && first(this.s4_1).h8_1 < cutoffMs) {
     this.s4_1.n1(0);
   }
   return true;
@@ -2316,8 +2461,8 @@ protoOf(TimeSeriesResampler).x4 = function (timestampMs, values) {
 protoOf(TimeSeriesResampler).a5 = function (targetRateHz, windowSec) {
   if (this.s4_1.m() < 4)
     return null;
-  var tEnd = last(this.s4_1).o7_1;
-  var tEarliest = first(this.s4_1).o7_1;
+  var tEnd = last(this.s4_1).h8_1;
+  var tEarliest = first(this.s4_1).h8_1;
   // Inline function 'kotlin.math.max' call
   var b = tEnd - windowSec * 1000.0;
   var tStart = Math.max(tEarliest, b);
@@ -2331,7 +2476,7 @@ protoOf(TimeSeriesResampler).a5 = function (targetRateHz, windowSec) {
   var rawInWindow = 0;
   var firstRawInWindow = tEnd;
   var srcIdx = 0;
-  while (srcIdx < this.s4_1.m() && this.s4_1.i(srcIdx).o7_1 < tStart) {
+  while (srcIdx < this.s4_1.m() && this.s4_1.i(srcIdx).h8_1 < tStart) {
     srcIdx = srcIdx + 1 | 0;
   }
   if (srcIdx > 0) {
@@ -2343,9 +2488,9 @@ protoOf(TimeSeriesResampler).a5 = function (targetRateHz, windowSec) {
     do {
       var i = inductionVariable;
       inductionVariable = inductionVariable + 1 | 0;
-      if (this.s4_1.i(i).o7_1 >= tStart) {
+      if (this.s4_1.i(i).h8_1 >= tStart) {
         if (rawInWindow === 0)
-          firstRawInWindow = this.s4_1.i(i).o7_1;
+          firstRawInWindow = this.s4_1.i(i).h8_1;
         rawInWindow = rawInWindow + 1 | 0;
       }
     }
@@ -2374,20 +2519,20 @@ protoOf(TimeSeriesResampler).a5 = function (targetRateHz, windowSec) {
       var k = inductionVariable_0;
       inductionVariable_0 = inductionVariable_0 + 1 | 0;
       var t = tStart + k * dtMs;
-      while ((idx + 1 | 0) < this.s4_1.m() && this.s4_1.i(idx + 1 | 0).o7_1 < t) {
+      while ((idx + 1 | 0) < this.s4_1.m() && this.s4_1.i(idx + 1 | 0).h8_1 < t) {
         idx = idx + 1 | 0;
       }
       var s0 = this.s4_1.i(idx);
       var s1 = (idx + 1 | 0) < this.s4_1.m() ? this.s4_1.i(idx + 1 | 0) : s0;
-      var denom = s1.o7_1 - s0.o7_1;
-      var alpha = denom > 1.0E-6 ? coerceIn((t - s0.o7_1) / denom, 0.0, 1.0) : 0.0;
+      var denom = s1.h8_1 - s0.h8_1;
+      var alpha = denom > 1.0E-6 ? coerceIn((t - s0.h8_1) / denom, 0.0, 1.0) : 0.0;
       var inductionVariable_1 = 0;
       var last_1 = this.q4_1;
       if (inductionVariable_1 < last_1)
         do {
           var c = inductionVariable_1;
           inductionVariable_1 = inductionVariable_1 + 1 | 0;
-          out[c][k] = s0.p7_1[c] + alpha * (s1.p7_1[c] - s0.p7_1[c]);
+          out[c][k] = s0.i8_1[c] + alpha * (s1.i8_1[c] - s0.i8_1[c]);
         }
          while (inductionVariable_1 < last_1);
     }
@@ -2400,22 +2545,22 @@ function appendHrJson($this, sb, hr) {
     return Unit_instance;
   }
   sb.x1(_Char___init__impl__6a9atx(123));
-  sb.a2('"bpm":').a2(fmt2($this, hr.q7_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"snrDb":').a2(fmt2($this, hr.r7_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"confidenceSqi":').a2(fmt3($this, hr.s7_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"qualityLevel":"').a2(hr.t7_1.n_1).a2('",');
-  sb.a2('"effectiveFps":').a2(fmt2($this, hr.u7_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"contactOk":').y1(hr.v7_1).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"selectedRoiIndex":').z1(hr.w7_1).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"status":"').a2(hr.x7_1.n_1).a2('",');
+  sb.a2('"bpm":').a2(fmt2($this, hr.j8_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"snrDb":').a2(fmt2($this, hr.k8_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"confidenceSqi":').a2(fmt3($this, hr.l8_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"qualityLevel":"').a2(hr.m8_1.n_1).a2('",');
+  sb.a2('"effectiveFps":').a2(fmt2($this, hr.n8_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"contactOk":').y1(hr.o8_1).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"selectedRoiIndex":').z1(hr.p8_1).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"status":"').a2(hr.q8_1.n_1).a2('",');
   sb.a2('"spectrumHz":');
-  appendFloatArray($this, sb, hr.y7_1);
+  appendFloatArray($this, sb, hr.r8_1);
   sb.x1(_Char___init__impl__6a9atx(44));
   sb.a2('"spectrumPower":');
-  appendFloatArray($this, sb, hr.z7_1);
+  appendFloatArray($this, sb, hr.s8_1);
   sb.x1(_Char___init__impl__6a9atx(44));
   sb.a2('"waveform":');
-  appendFloatArray($this, sb, hr.a8_1);
+  appendFloatArray($this, sb, hr.t8_1);
   sb.x1(_Char___init__impl__6a9atx(125));
 }
 function appendRrJson($this, sb, rr) {
@@ -2424,25 +2569,25 @@ function appendRrJson($this, sb, rr) {
     return Unit_instance;
   }
   sb.x1(_Char___init__impl__6a9atx(123));
-  sb.a2('"breathsPerMin":').a2(fmt2($this, rr.b8_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"snrDb":').a2(fmt2($this, rr.c8_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"confidenceSqi":').a2(fmt3($this, rr.d8_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"qualityLevel":"').a2(rr.e8_1.n_1).a2('",');
-  sb.a2('"effectiveFps":').a2(fmt2($this, rr.f8_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"rigidMotionFlag":').y1(rr.g8_1).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"usedZeroCrossingFallback":').y1(rr.h8_1).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"breathCount":').z1(rr.m8_1).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"breathPhase":"').a2(rr.n8_1.n_1).a2('",');
-  sb.a2('"lastBreathIntervalSec":').a2(fmt2($this, rr.o8_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"status":"').a2(rr.i8_1.n_1).a2('",');
+  sb.a2('"breathsPerMin":').a2(fmt2($this, rr.u8_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"snrDb":').a2(fmt2($this, rr.v8_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"confidenceSqi":').a2(fmt3($this, rr.w8_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"qualityLevel":"').a2(rr.x8_1.n_1).a2('",');
+  sb.a2('"effectiveFps":').a2(fmt2($this, rr.y8_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"rigidMotionFlag":').y1(rr.z8_1).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"usedZeroCrossingFallback":').y1(rr.a9_1).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"breathCount":').z1(rr.f9_1).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"breathPhase":"').a2(rr.g9_1.n_1).a2('",');
+  sb.a2('"lastBreathIntervalSec":').a2(fmt2($this, rr.h9_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"status":"').a2(rr.b9_1.n_1).a2('",');
   sb.a2('"spectrumHz":');
-  appendFloatArray($this, sb, rr.j8_1);
+  appendFloatArray($this, sb, rr.c9_1);
   sb.x1(_Char___init__impl__6a9atx(44));
   sb.a2('"spectrumPower":');
-  appendFloatArray($this, sb, rr.k8_1);
+  appendFloatArray($this, sb, rr.d9_1);
   sb.x1(_Char___init__impl__6a9atx(44));
   sb.a2('"waveform":');
-  var tmp0_elvis_lhs = firstOrNull(rr.l8_1);
+  var tmp0_elvis_lhs = firstOrNull(rr.e9_1);
   appendFloatArray($this, sb, tmp0_elvis_lhs == null ? new Float32Array(0) : tmp0_elvis_lhs);
   sb.x1(_Char___init__impl__6a9atx(125));
 }
@@ -2452,29 +2597,29 @@ function appendThermalRrJson($this, sb, trr) {
     return Unit_instance;
   }
   sb.x1(_Char___init__impl__6a9atx(123));
-  sb.a2('"breathsPerMin":').a2(fmt2($this, trr.p8_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"snrDb":').a2(fmt2($this, trr.q8_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"confidenceSqi":').a2(fmt3($this, trr.r8_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"qualityLevel":"').a2(trr.s8_1.n_1).a2('",');
-  sb.a2('"effectiveFps":').a2(fmt2($this, trr.t8_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"roiMeanTempC":').a2(fmt2($this, trr.u8_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"roiSwingTempC":').a2(fmt3($this, trr.v8_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"minTempC":').a2(fmt2($this, trr.w8_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"maxTempC":').a2(fmt2($this, trr.x8_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"nucStepClamped":').y1(trr.y8_1).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"usedZeroCrossingFallback":').y1(trr.z8_1).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"breathCount":').z1(trr.e9_1).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"breathPhase":"').a2(trr.f9_1.n_1).a2('",');
-  sb.a2('"lastBreathIntervalSec":').a2(fmt2($this, trr.g9_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"status":"').a2(trr.a9_1.n_1).a2('",');
+  sb.a2('"breathsPerMin":').a2(fmt2($this, trr.i9_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"snrDb":').a2(fmt2($this, trr.j9_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"confidenceSqi":').a2(fmt3($this, trr.k9_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"qualityLevel":"').a2(trr.l9_1.n_1).a2('",');
+  sb.a2('"effectiveFps":').a2(fmt2($this, trr.m9_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"roiMeanTempC":').a2(fmt2($this, trr.n9_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"roiSwingTempC":').a2(fmt3($this, trr.o9_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"minTempC":').a2(fmt2($this, trr.p9_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"maxTempC":').a2(fmt2($this, trr.q9_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"nucStepClamped":').y1(trr.r9_1).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"usedZeroCrossingFallback":').y1(trr.s9_1).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"breathCount":').z1(trr.x9_1).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"breathPhase":"').a2(trr.y9_1.n_1).a2('",');
+  sb.a2('"lastBreathIntervalSec":').a2(fmt2($this, trr.z9_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"status":"').a2(trr.t9_1.n_1).a2('",');
   sb.a2('"spectrumHz":');
-  appendFloatArray($this, sb, trr.b9_1);
+  appendFloatArray($this, sb, trr.u9_1);
   sb.x1(_Char___init__impl__6a9atx(44));
   sb.a2('"spectrumPower":');
-  appendFloatArray($this, sb, trr.c9_1);
+  appendFloatArray($this, sb, trr.v9_1);
   sb.x1(_Char___init__impl__6a9atx(44));
   sb.a2('"waveform":');
-  appendFloatArray($this, sb, trr.d9_1);
+  appendFloatArray($this, sb, trr.w9_1);
   sb.x1(_Char___init__impl__6a9atx(125));
 }
 function appendFloatArray($this, sb, arr) {
@@ -2528,81 +2673,81 @@ function VitalsSessionCoordinator(mode, targetDurationSec, torsoWidth, torsoHeig
   targetDurationSec = targetDurationSec === VOID ? 30.0 : targetDurationSec;
   torsoWidth = torsoWidth === VOID ? 80 : torsoWidth;
   torsoHeight = torsoHeight === VOID ? 96 : torsoHeight;
-  this.h9_1 = targetDurationSec;
-  this.i9_1 = mode;
-  this.j9_1 = new PpgHeartRateEngine();
-  this.k9_1 = new RppgHeartRateEngine();
-  this.l9_1 = new EulerianRespRateEngine(torsoWidth, torsoHeight);
-  this.m9_1 = new ThermalRespRateEngine();
-  this.n9_1 = null;
-  this.o9_1 = null;
-  this.p9_1 = null;
-  this.q9_1 = 0;
-  this.r9_1 = 0;
+  this.aa_1 = targetDurationSec;
+  this.ba_1 = mode;
+  this.ca_1 = new PpgHeartRateEngine();
+  this.da_1 = new RppgHeartRateEngine();
+  this.ea_1 = new EulerianRespRateEngine(torsoWidth, torsoHeight);
+  this.fa_1 = new ThermalRespRateEngine();
+  this.ga_1 = null;
+  this.ha_1 = null;
+  this.ia_1 = null;
+  this.ja_1 = 0;
+  this.ka_1 = 0;
 }
 protoOf(VitalsSessionCoordinator).v3 = function () {
-  this.j9_1.v3();
-  this.k9_1.v3();
-  this.l9_1.v3();
-  this.m9_1.v3();
-  this.n9_1 = null;
-  this.o9_1 = null;
-  this.p9_1 = null;
-  this.q9_1 = 0;
-  this.r9_1 = 0;
+  this.ca_1.v3();
+  this.da_1.v3();
+  this.ea_1.v3();
+  this.fa_1.v3();
+  this.ga_1 = null;
+  this.ha_1 = null;
+  this.ia_1 = null;
+  this.ja_1 = 0;
+  this.ka_1 = 0;
 };
-protoOf(VitalsSessionCoordinator).s9 = function (timestampMs, fullRgb, leftRgb, rightRgb, topRgb, bottomRgb) {
-  this.j9_1.i6(timestampMs, fullRgb, leftRgb, rightRgb, topRgb, bottomRgb);
-  this.q9_1 = this.q9_1 + 1 | 0;
-  if ((this.q9_1 % 5 | 0) === 0 || this.j9_1.v4() < 1.0) {
-    this.n9_1 = this.j9_1.y4(this.h9_1);
+protoOf(VitalsSessionCoordinator).la = function (timestampMs, fullRgb, leftRgb, rightRgb, topRgb, bottomRgb) {
+  this.ca_1.b7(timestampMs, fullRgb, leftRgb, rightRgb, topRgb, bottomRgb);
+  this.ja_1 = this.ja_1 + 1 | 0;
+  if ((this.ja_1 % 5 | 0) === 0 || this.ca_1.v4() < 1.0) {
+    this.ga_1 = this.ca_1.y4(this.aa_1);
   }
 };
-protoOf(VitalsSessionCoordinator).t9 = function (timestampMs, r, g, b) {
-  this.k9_1.p6(timestampMs, r, g, b);
-  if ((this.q9_1 % 5 | 0) === 0 || this.k9_1.v4() < 1.0) {
-    this.n9_1 = this.k9_1.y4(this.h9_1);
+protoOf(VitalsSessionCoordinator).ma = function (timestampMs, r, g, b) {
+  this.da_1.i7(timestampMs, r, g, b);
+  if ((this.ja_1 % 5 | 0) === 0 || this.da_1.v4() < 1.0) {
+    this.ga_1 = this.da_1.y4(this.aa_1);
   }
 };
-protoOf(VitalsSessionCoordinator).u9 = function (timestampMs, luma, boxDyPatchPx, motionGated) {
-  this.l9_1.w4(timestampMs, luma, boxDyPatchPx, motionGated);
-  this.q9_1 = this.q9_1 + 1 | 0;
-  if ((this.q9_1 % 5 | 0) === 0 || this.l9_1.v4() < 1.0) {
-    this.o9_1 = this.l9_1.y4(this.h9_1);
+protoOf(VitalsSessionCoordinator).na = function (timestampMs, luma, boxDyPatchPx, motionGated) {
+  this.ea_1.w4(timestampMs, luma, boxDyPatchPx, motionGated);
+  this.ja_1 = this.ja_1 + 1 | 0;
+  if ((this.ja_1 % 5 | 0) === 0 || this.ea_1.v4() < 1.0) {
+    this.ha_1 = this.ea_1.y4(this.aa_1);
   }
 };
-protoOf(VitalsSessionCoordinator).v9 = function (timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC, motionGated) {
-  this.m9_1.n7(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC, motionGated);
-  this.r9_1 = this.r9_1 + 1 | 0;
-  if ((this.r9_1 % 5 | 0) === 0 || this.m9_1.v4() < 1.0) {
-    this.p9_1 = this.m9_1.y4(this.h9_1);
+protoOf(VitalsSessionCoordinator).oa = function (timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC, motionGated) {
+  this.fa_1.g8(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC, motionGated);
+  this.ka_1 = this.ka_1 + 1 | 0;
+  if ((this.ka_1 % 5 | 0) === 0 || this.fa_1.v4() < 1.0) {
+    this.ia_1 = this.fa_1.y4(this.aa_1);
   }
 };
-protoOf(VitalsSessionCoordinator).w9 = function (forceRecompute) {
+protoOf(VitalsSessionCoordinator).pa = function (forceRecompute) {
   var tmp;
-  switch (this.i9_1.o_1) {
+  switch (this.ba_1.o_1) {
     case 0:
       var tmp_0;
-      if (forceRecompute || this.n9_1 == null) {
+      if (forceRecompute || this.ga_1 == null) {
         // Inline function 'kotlin.also' call
-        var this_0 = this.j9_1.y4(this.h9_1);
-        this.n9_1 = this_0;
+        var this_0 = this.ca_1.y4(this.aa_1);
+        this.ga_1 = this_0;
         tmp_0 = this_0;
       } else {
-        tmp_0 = this.n9_1;
+        tmp_0 = this.ga_1;
       }
 
       tmp = tmp_0;
       break;
     case 1:
       var tmp_1;
-      if (forceRecompute || this.n9_1 == null) {
+      if (forceRecompute || this.ga_1 == null) {
         // Inline function 'kotlin.also' call
-        var this_1 = this.k9_1.y4(this.h9_1);
-        this.n9_1 = this_1;
+        var this_1 = this.da_1.y4(this.aa_1);
+        this.ga_1 = this_1;
         tmp_1 = this_1;
       } else {
-        tmp_1 = this.n9_1;
+        tmp_1 = this.ga_1;
       }
 
       tmp = tmp_1;
@@ -2617,7 +2762,7 @@ protoOf(VitalsSessionCoordinator).w9 = function (forceRecompute) {
   }
   var hr = tmp;
   var tmp_2;
-  switch (this.i9_1.o_1) {
+  switch (this.ba_1.o_1) {
     case 0:
     case 3:
       tmp_2 = null;
@@ -2625,13 +2770,13 @@ protoOf(VitalsSessionCoordinator).w9 = function (forceRecompute) {
     case 1:
     case 2:
       var tmp_3;
-      if (forceRecompute || this.o9_1 == null) {
+      if (forceRecompute || this.ha_1 == null) {
         // Inline function 'kotlin.also' call
-        var this_2 = this.l9_1.y4(this.h9_1);
-        this.o9_1 = this_2;
+        var this_2 = this.ea_1.y4(this.aa_1);
+        this.ha_1 = this_2;
         tmp_3 = this_2;
       } else {
-        tmp_3 = this.o9_1;
+        tmp_3 = this.ha_1;
       }
 
       tmp_2 = tmp_3;
@@ -2642,15 +2787,15 @@ protoOf(VitalsSessionCoordinator).w9 = function (forceRecompute) {
   }
   var rr = tmp_2;
   var tmp_4;
-  if (this.i9_1.equals(MeasurementMode_THERMAL_ONLY_getInstance()) || this.m9_1.l7()) {
+  if (this.ba_1.equals(MeasurementMode_THERMAL_ONLY_getInstance()) || this.fa_1.e8()) {
     var tmp_5;
-    if (forceRecompute || this.p9_1 == null) {
+    if (forceRecompute || this.ia_1 == null) {
       // Inline function 'kotlin.also' call
-      var this_3 = this.m9_1.y4(this.h9_1);
-      this.p9_1 = this_3;
+      var this_3 = this.fa_1.y4(this.aa_1);
+      this.ia_1 = this_3;
       tmp_5 = this_3;
     } else {
-      tmp_5 = this.p9_1;
+      tmp_5 = this.ia_1;
     }
     tmp_4 = tmp_5;
   } else {
@@ -2658,39 +2803,39 @@ protoOf(VitalsSessionCoordinator).w9 = function (forceRecompute) {
   }
   var thermalRr = tmp_4;
   var tmp_6;
-  if (!(rr == null) && !(thermalRr == null) && rr.b8_1 > 0.0 && thermalRr.p8_1 > 0.0) {
+  if (!(rr == null) && !(thermalRr == null) && rr.u8_1 > 0.0 && thermalRr.i9_1 > 0.0) {
     // Inline function 'kotlin.math.abs' call
-    var x = rr.b8_1 - thermalRr.p8_1;
+    var x = rr.u8_1 - thermalRr.i9_1;
     tmp_6 = Math.abs(x);
   } else {
     tmp_6 = null;
   }
   var agreementDelta = tmp_6;
   var tmp_7;
-  switch (this.i9_1.o_1) {
+  switch (this.ba_1.o_1) {
     case 0:
-      tmp_7 = this.j9_1.v4();
+      tmp_7 = this.ca_1.v4();
       break;
     case 1:
-      var tmp0 = this.k9_1.v4();
+      var tmp0 = this.da_1.v4();
       // Inline function 'kotlin.math.max' call
 
-      var b = this.l9_1.v4();
+      var b = this.ea_1.v4();
       var tmp0_0 = Math.max(tmp0, b);
       // Inline function 'kotlin.math.max' call
 
-      var b_0 = this.m9_1.v4();
+      var b_0 = this.fa_1.v4();
       tmp_7 = Math.max(tmp0_0, b_0);
       break;
     case 2:
-      var tmp0_1 = this.l9_1.v4();
+      var tmp0_1 = this.ea_1.v4();
       // Inline function 'kotlin.math.max' call
 
-      var b_1 = this.m9_1.v4();
+      var b_1 = this.fa_1.v4();
       tmp_7 = Math.max(tmp0_1, b_1);
       break;
     case 3:
-      tmp_7 = this.m9_1.v4();
+      tmp_7 = this.fa_1.v4();
       break;
     default:
       noWhenBranchMatchedException();
@@ -2698,27 +2843,27 @@ protoOf(VitalsSessionCoordinator).w9 = function (forceRecompute) {
   }
   var elapsed = tmp_7;
   // Inline function 'kotlin.math.max' call
-  var b_2 = this.h9_1;
+  var b_2 = this.aa_1;
   var dur = Math.max(1.0, b_2);
   var progress = coerceIn(elapsed / dur, 0.0, 1.0);
-  return new DualVitalsSnapshot(this.i9_1, elapsed, this.h9_1, progress, hr, rr, thermalRr, agreementDelta);
+  return new DualVitalsSnapshot(this.ba_1, elapsed, this.aa_1, progress, hr, rr, thermalRr, agreementDelta);
 };
-protoOf(VitalsSessionCoordinator).x9 = function (forceRecompute) {
-  var snap = this.w9(forceRecompute);
+protoOf(VitalsSessionCoordinator).qa = function (forceRecompute) {
+  var snap = this.pa(forceRecompute);
   var sb = StringBuilder_init_$Create$(4096);
   sb.x1(_Char___init__impl__6a9atx(123));
-  sb.a2('"mode":"').a2(snap.ba_1.aa_1).a2('",');
-  sb.a2('"elapsedSec":').a2(fmt2(this, snap.ca_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"targetDurationSec":').a2(fmt2(this, snap.da_1)).x1(_Char___init__impl__6a9atx(44));
-  sb.a2('"progress":').a2(fmt3(this, snap.ea_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"mode":"').a2(snap.ua_1.ta_1).a2('",');
+  sb.a2('"elapsedSec":').a2(fmt2(this, snap.va_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"targetDurationSec":').a2(fmt2(this, snap.wa_1)).x1(_Char___init__impl__6a9atx(44));
+  sb.a2('"progress":').a2(fmt3(this, snap.xa_1)).x1(_Char___init__impl__6a9atx(44));
   sb.a2('"heartRate":');
-  appendHrJson(this, sb, snap.fa_1);
+  appendHrJson(this, sb, snap.ya_1);
   sb.a2(',"respRate":');
-  appendRrJson(this, sb, snap.ga_1);
+  appendRrJson(this, sb, snap.za_1);
   sb.a2(',"thermalRespRate":');
-  appendThermalRrJson(this, sb, snap.ha_1);
+  appendThermalRrJson(this, sb, snap.ab_1);
   sb.a2(',"rrAgreementDeltaBrMin":');
-  var delta = snap.ia_1;
+  var delta = snap.bb_1;
   if (delta == null)
     sb.a2('null');
   else
@@ -2732,7 +2877,7 @@ var MeasurementMode_RESPIRATORY_ONLY_instance;
 var MeasurementMode_THERMAL_ONLY_instance;
 function Companion() {
 }
-protoOf(Companion).ja = function (id) {
+protoOf(Companion).cb = function (id) {
   var tmp0 = get_entries();
   var tmp$ret$0;
   $l$block: {
@@ -2742,7 +2887,7 @@ protoOf(Companion).ja = function (id) {
       var element = _iterator__ex2g4s.g();
       // Inline function 'kotlin.text.trim' call
       var tmp$ret$2 = toString(trim(isCharSequence(id) ? id : THROW_CCE()));
-      if (equals(element.aa_1, tmp$ret$2, true)) {
+      if (equals(element.ta_1, tmp$ret$2, true)) {
         tmp$ret$0 = element;
         break $l$block;
       }
@@ -2777,7 +2922,7 @@ function MeasurementMode_initEntries() {
 var $ENTRIES;
 function MeasurementMode(name, ordinal, id) {
   Enum.call(this, name, ordinal);
-  this.aa_1 = id;
+  this.ta_1 = id;
 }
 var SignalQualityLevel_POOR_instance;
 var SignalQualityLevel_FAIR_instance;
@@ -2829,83 +2974,83 @@ function BreathPhase(name, ordinal) {
   Enum.call(this, name, ordinal);
 }
 function HeartRateEstimate(bpm, snrDb, confidenceSqi, qualityLevel, effectiveFps, contactOk, selectedRoiIndex, status, spectrumHz, spectrumPower, waveform) {
-  this.q7_1 = bpm;
-  this.r7_1 = snrDb;
-  this.s7_1 = confidenceSqi;
-  this.t7_1 = qualityLevel;
-  this.u7_1 = effectiveFps;
-  this.v7_1 = contactOk;
-  this.w7_1 = selectedRoiIndex;
-  this.x7_1 = status;
-  this.y7_1 = spectrumHz;
-  this.z7_1 = spectrumPower;
-  this.a8_1 = waveform;
+  this.j8_1 = bpm;
+  this.k8_1 = snrDb;
+  this.l8_1 = confidenceSqi;
+  this.m8_1 = qualityLevel;
+  this.n8_1 = effectiveFps;
+  this.o8_1 = contactOk;
+  this.p8_1 = selectedRoiIndex;
+  this.q8_1 = status;
+  this.r8_1 = spectrumHz;
+  this.s8_1 = spectrumPower;
+  this.t8_1 = waveform;
 }
 protoOf(HeartRateEstimate).toString = function () {
-  return 'HeartRateEstimate(bpm=' + this.q7_1 + ', snrDb=' + this.r7_1 + ', confidenceSqi=' + this.s7_1 + ', qualityLevel=' + this.t7_1.toString() + ', effectiveFps=' + this.u7_1 + ', contactOk=' + this.v7_1 + ', selectedRoiIndex=' + this.w7_1 + ', status=' + this.x7_1.toString() + ', spectrumHz=' + toString(this.y7_1) + ', spectrumPower=' + toString(this.z7_1) + ', waveform=' + toString(this.a8_1) + ')';
+  return 'HeartRateEstimate(bpm=' + this.j8_1 + ', snrDb=' + this.k8_1 + ', confidenceSqi=' + this.l8_1 + ', qualityLevel=' + this.m8_1.toString() + ', effectiveFps=' + this.n8_1 + ', contactOk=' + this.o8_1 + ', selectedRoiIndex=' + this.p8_1 + ', status=' + this.q8_1.toString() + ', spectrumHz=' + toString(this.r8_1) + ', spectrumPower=' + toString(this.s8_1) + ', waveform=' + toString(this.t8_1) + ')';
 };
 function RespRateEstimate(breathsPerMin, snrDb, confidenceSqi, qualityLevel, effectiveFps, rigidMotionFlag, usedZeroCrossingFallback, status, spectrumHz, spectrumPower, regionWaveforms, breathCount, breathPhase, lastBreathIntervalSec) {
   breathCount = breathCount === VOID ? 0 : breathCount;
   breathPhase = breathPhase === VOID ? BreathPhase_IDLE_getInstance() : breathPhase;
   lastBreathIntervalSec = lastBreathIntervalSec === VOID ? 0.0 : lastBreathIntervalSec;
-  this.b8_1 = breathsPerMin;
-  this.c8_1 = snrDb;
-  this.d8_1 = confidenceSqi;
-  this.e8_1 = qualityLevel;
-  this.f8_1 = effectiveFps;
-  this.g8_1 = rigidMotionFlag;
-  this.h8_1 = usedZeroCrossingFallback;
-  this.i8_1 = status;
-  this.j8_1 = spectrumHz;
-  this.k8_1 = spectrumPower;
-  this.l8_1 = regionWaveforms;
-  this.m8_1 = breathCount;
-  this.n8_1 = breathPhase;
-  this.o8_1 = lastBreathIntervalSec;
+  this.u8_1 = breathsPerMin;
+  this.v8_1 = snrDb;
+  this.w8_1 = confidenceSqi;
+  this.x8_1 = qualityLevel;
+  this.y8_1 = effectiveFps;
+  this.z8_1 = rigidMotionFlag;
+  this.a9_1 = usedZeroCrossingFallback;
+  this.b9_1 = status;
+  this.c9_1 = spectrumHz;
+  this.d9_1 = spectrumPower;
+  this.e9_1 = regionWaveforms;
+  this.f9_1 = breathCount;
+  this.g9_1 = breathPhase;
+  this.h9_1 = lastBreathIntervalSec;
 }
 protoOf(RespRateEstimate).toString = function () {
-  return 'RespRateEstimate(breathsPerMin=' + this.b8_1 + ', snrDb=' + this.c8_1 + ', confidenceSqi=' + this.d8_1 + ', qualityLevel=' + this.e8_1.toString() + ', effectiveFps=' + this.f8_1 + ', rigidMotionFlag=' + this.g8_1 + ', usedZeroCrossingFallback=' + this.h8_1 + ', status=' + this.i8_1.toString() + ', spectrumHz=' + toString(this.j8_1) + ', spectrumPower=' + toString(this.k8_1) + ', regionWaveforms=' + toString(this.l8_1) + ', breathCount=' + this.m8_1 + ', breathPhase=' + this.n8_1.toString() + ', lastBreathIntervalSec=' + this.o8_1 + ')';
+  return 'RespRateEstimate(breathsPerMin=' + this.u8_1 + ', snrDb=' + this.v8_1 + ', confidenceSqi=' + this.w8_1 + ', qualityLevel=' + this.x8_1.toString() + ', effectiveFps=' + this.y8_1 + ', rigidMotionFlag=' + this.z8_1 + ', usedZeroCrossingFallback=' + this.a9_1 + ', status=' + this.b9_1.toString() + ', spectrumHz=' + toString(this.c9_1) + ', spectrumPower=' + toString(this.d9_1) + ', regionWaveforms=' + toString(this.e9_1) + ', breathCount=' + this.f9_1 + ', breathPhase=' + this.g9_1.toString() + ', lastBreathIntervalSec=' + this.h9_1 + ')';
 };
 function ThermalRespRateEstimate(breathsPerMin, snrDb, confidenceSqi, qualityLevel, effectiveFps, roiMeanTempC, roiSwingTempC, minTempC, maxTempC, nucStepClamped, usedZeroCrossingFallback, status, spectrumHz, spectrumPower, waveform, breathCount, breathPhase, lastBreathIntervalSec) {
   breathCount = breathCount === VOID ? 0 : breathCount;
   breathPhase = breathPhase === VOID ? BreathPhase_IDLE_getInstance() : breathPhase;
   lastBreathIntervalSec = lastBreathIntervalSec === VOID ? 0.0 : lastBreathIntervalSec;
-  this.p8_1 = breathsPerMin;
-  this.q8_1 = snrDb;
-  this.r8_1 = confidenceSqi;
-  this.s8_1 = qualityLevel;
-  this.t8_1 = effectiveFps;
-  this.u8_1 = roiMeanTempC;
-  this.v8_1 = roiSwingTempC;
-  this.w8_1 = minTempC;
-  this.x8_1 = maxTempC;
-  this.y8_1 = nucStepClamped;
-  this.z8_1 = usedZeroCrossingFallback;
-  this.a9_1 = status;
-  this.b9_1 = spectrumHz;
-  this.c9_1 = spectrumPower;
-  this.d9_1 = waveform;
-  this.e9_1 = breathCount;
-  this.f9_1 = breathPhase;
-  this.g9_1 = lastBreathIntervalSec;
+  this.i9_1 = breathsPerMin;
+  this.j9_1 = snrDb;
+  this.k9_1 = confidenceSqi;
+  this.l9_1 = qualityLevel;
+  this.m9_1 = effectiveFps;
+  this.n9_1 = roiMeanTempC;
+  this.o9_1 = roiSwingTempC;
+  this.p9_1 = minTempC;
+  this.q9_1 = maxTempC;
+  this.r9_1 = nucStepClamped;
+  this.s9_1 = usedZeroCrossingFallback;
+  this.t9_1 = status;
+  this.u9_1 = spectrumHz;
+  this.v9_1 = spectrumPower;
+  this.w9_1 = waveform;
+  this.x9_1 = breathCount;
+  this.y9_1 = breathPhase;
+  this.z9_1 = lastBreathIntervalSec;
 }
 protoOf(ThermalRespRateEstimate).toString = function () {
-  return 'ThermalRespRateEstimate(breathsPerMin=' + this.p8_1 + ', snrDb=' + this.q8_1 + ', confidenceSqi=' + this.r8_1 + ', qualityLevel=' + this.s8_1.toString() + ', effectiveFps=' + this.t8_1 + ', roiMeanTempC=' + this.u8_1 + ', roiSwingTempC=' + this.v8_1 + ', minTempC=' + this.w8_1 + ', maxTempC=' + this.x8_1 + ', nucStepClamped=' + this.y8_1 + ', usedZeroCrossingFallback=' + this.z8_1 + ', status=' + this.a9_1.toString() + ', spectrumHz=' + toString(this.b9_1) + ', spectrumPower=' + toString(this.c9_1) + ', waveform=' + toString(this.d9_1) + ', breathCount=' + this.e9_1 + ', breathPhase=' + this.f9_1.toString() + ', lastBreathIntervalSec=' + this.g9_1 + ')';
+  return 'ThermalRespRateEstimate(breathsPerMin=' + this.i9_1 + ', snrDb=' + this.j9_1 + ', confidenceSqi=' + this.k9_1 + ', qualityLevel=' + this.l9_1.toString() + ', effectiveFps=' + this.m9_1 + ', roiMeanTempC=' + this.n9_1 + ', roiSwingTempC=' + this.o9_1 + ', minTempC=' + this.p9_1 + ', maxTempC=' + this.q9_1 + ', nucStepClamped=' + this.r9_1 + ', usedZeroCrossingFallback=' + this.s9_1 + ', status=' + this.t9_1.toString() + ', spectrumHz=' + toString(this.u9_1) + ', spectrumPower=' + toString(this.v9_1) + ', waveform=' + toString(this.w9_1) + ', breathCount=' + this.x9_1 + ', breathPhase=' + this.y9_1.toString() + ', lastBreathIntervalSec=' + this.z9_1 + ')';
 };
 function DualVitalsSnapshot(mode, elapsedSec, targetDurationSec, progress, heartRate, respRate, thermalRespRate, rrAgreementDeltaBrMin) {
   thermalRespRate = thermalRespRate === VOID ? null : thermalRespRate;
   rrAgreementDeltaBrMin = rrAgreementDeltaBrMin === VOID ? null : rrAgreementDeltaBrMin;
-  this.ba_1 = mode;
-  this.ca_1 = elapsedSec;
-  this.da_1 = targetDurationSec;
-  this.ea_1 = progress;
-  this.fa_1 = heartRate;
-  this.ga_1 = respRate;
-  this.ha_1 = thermalRespRate;
-  this.ia_1 = rrAgreementDeltaBrMin;
+  this.ua_1 = mode;
+  this.va_1 = elapsedSec;
+  this.wa_1 = targetDurationSec;
+  this.xa_1 = progress;
+  this.ya_1 = heartRate;
+  this.za_1 = respRate;
+  this.ab_1 = thermalRespRate;
+  this.bb_1 = rrAgreementDeltaBrMin;
 }
 protoOf(DualVitalsSnapshot).toString = function () {
-  return 'DualVitalsSnapshot(mode=' + this.ba_1.toString() + ', elapsedSec=' + this.ca_1 + ', targetDurationSec=' + this.da_1 + ', progress=' + this.ea_1 + ', heartRate=' + toString_0(this.fa_1) + ', respRate=' + toString_0(this.ga_1) + ', thermalRespRate=' + toString_0(this.ha_1) + ', rrAgreementDeltaBrMin=' + this.ia_1 + ')';
+  return 'DualVitalsSnapshot(mode=' + this.ua_1.toString() + ', elapsedSec=' + this.va_1 + ', targetDurationSec=' + this.wa_1 + ', progress=' + this.xa_1 + ', heartRate=' + toString_0(this.ya_1) + ', respRate=' + toString_0(this.za_1) + ', thermalRespRate=' + toString_0(this.ab_1) + ', rrAgreementDeltaBrMin=' + this.bb_1 + ')';
 };
 function qualityFromSqi(sqi) {
   return sqi >= 0.65 ? SignalQualityLevel_GOOD_getInstance() : sqi >= 0.35 ? SignalQualityLevel_FAIR_getInstance() : SignalQualityLevel_POOR_getInstance();
@@ -2981,7 +3126,7 @@ function get_activeWebSession() {
 var activeWebSession;
 function initVitalsSession(modeId, targetDurationSec, torsoWidth, torsoHeight) {
   _init_properties_JsVitalsBridge_kt__4kjhg9();
-  set_activeWebSession(new VitalsSessionCoordinator(Companion_instance.ja(modeId), targetDurationSec, torsoWidth, torsoHeight));
+  set_activeWebSession(new VitalsSessionCoordinator(Companion_instance.cb(modeId), targetDurationSec, torsoWidth, torsoHeight));
 }
 function resetVitalsSession() {
   _init_properties_JsVitalsBridge_kt__4kjhg9();
@@ -3000,11 +3145,11 @@ function pushFingerPpgRois(timestampMs, rFull, gFull, bFull, rLeft, gLeft, bLeft
   var tmp_3 = new Float64Array([rTop, gTop, bTop]);
   // Inline function 'kotlin.doubleArrayOf' call
   var tmp$ret$4 = new Float64Array([rBot, gBot, bBot]);
-  tmp.s9(timestampMs, tmp_0, tmp_1, tmp_2, tmp_3, tmp$ret$4);
+  tmp.la(timestampMs, tmp_0, tmp_1, tmp_2, tmp_3, tmp$ret$4);
 }
 function pushFaceRgb(timestampMs, r, g, b) {
   _init_properties_JsVitalsBridge_kt__4kjhg9();
-  get_activeWebSession().t9(timestampMs, r, g, b);
+  get_activeWebSession().ma(timestampMs, r, g, b);
 }
 function pushTorsoLumaLatin1(timestampMs, lumaCodeUnits) {
   _init_properties_JsVitalsBridge_kt__4kjhg9();
@@ -3025,15 +3170,15 @@ function pushTorsoLumaLatin1WithShift(timestampMs, lumaCodeUnits, boxDyPatchPx, 
       floats[i] = (Char__toInt_impl_vasixd(this_0) & 255) * inv255;
     }
      while (inductionVariable < len);
-  get_activeWebSession().u9(timestampMs, floats, boxDyPatchPx, motionGated);
+  get_activeWebSession().na(timestampMs, floats, boxDyPatchPx, motionGated);
 }
 function pushThermalTempSample(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC) {
   _init_properties_JsVitalsBridge_kt__4kjhg9();
-  get_activeWebSession().v9(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC, false);
+  get_activeWebSession().oa(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC, false);
 }
 function pushThermalTempSampleGated(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC, motionGated) {
   _init_properties_JsVitalsBridge_kt__4kjhg9();
-  get_activeWebSession().v9(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC, motionGated);
+  get_activeWebSession().oa(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC, motionGated);
 }
 function extractFaceDescriptorCsv(rgb32Latin1) {
   _init_properties_JsVitalsBridge_kt__4kjhg9();
@@ -3071,9 +3216,37 @@ function matchFaceDescriptorJson(queryCsv, candidatesPipeDelimited) {
   var marginScaled = round(m.s5_1 * 1000.0) / 1000.0;
   return '{"profileId":"' + escId + '","score":' + scoreScaled + ',"margin":' + marginScaled + '}';
 }
+function evalHeadPoseFromMatrixJson(matrixCsv, mirrorHorizontal) {
+  _init_properties_JsVitalsBridge_kt__4kjhg9();
+  var parts = split(matrixCsv, charArrayOf([_Char___init__impl__6a9atx(44)]));
+  if (parts.m() < 16)
+    return 'null';
+  var floats = new Float32Array(16);
+  var inductionVariable = 0;
+  if (inductionVariable < 16)
+    do {
+      var i = inductionVariable;
+      inductionVariable = inductionVariable + 1 | 0;
+      // Inline function 'kotlin.text.trim' call
+      var this_0 = parts.i(i);
+      var tmp$ret$0 = toString(trim(isCharSequence(this_0) ? this_0 : THROW_CCE()));
+      var tmp0_elvis_lhs = toDoubleOrNull(tmp$ret$0);
+      var tmp;
+      if (tmp0_elvis_lhs == null) {
+        return 'null';
+      } else {
+        tmp = tmp0_elvis_lhs;
+      }
+      var parsed = tmp;
+      floats[i] = parsed;
+    }
+     while (inductionVariable < 16);
+  var pose = HeadPoseMath_instance.v6(floats, mirrorHorizontal);
+  return '{"yawDeg":' + pose.e6_1 + ',"pitchDeg":' + pose.f6_1 + ',"rollDeg":' + pose.g6_1 + ',' + ('"activeCheek":"' + pose.j6_1 + '","motionGated":' + pose.i6_1 + ',') + ('"freezeProfile":' + HeadPoseMath_instance.w6(pose) + '}');
+}
 function getVitalsSnapshotJson(forceRecompute) {
   _init_properties_JsVitalsBridge_kt__4kjhg9();
-  return get_activeWebSession().x9(forceRecompute);
+  return get_activeWebSession().qa(forceRecompute);
 }
 var properties_initialized_JsVitalsBridge_kt_ioxyl7;
 function _init_properties_JsVitalsBridge_kt__4kjhg9() {
@@ -3084,6 +3257,7 @@ function _init_properties_JsVitalsBridge_kt__4kjhg9() {
 }
 //region block: init
 FaceProfileMatcher_instance = new FaceProfileMatcher();
+HeadPoseMath_instance = new HeadPoseMath();
 SignalFilters_instance = new SignalFilters();
 Companion_instance = new Companion();
 //endregion
@@ -3099,6 +3273,7 @@ export {
   pushThermalTempSampleGated as pushThermalTempSampleGated,
   extractFaceDescriptorCsv as extractFaceDescriptorCsv,
   matchFaceDescriptorJson as matchFaceDescriptorJson,
+  evalHeadPoseFromMatrixJson as evalHeadPoseFromMatrixJson,
   getVitalsSnapshotJson as getVitalsSnapshotJson,
 };
 //endregion

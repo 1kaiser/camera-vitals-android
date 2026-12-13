@@ -1,9 +1,11 @@
 package com.example.cameravitals
 
 import com.example.cameravitals.camera.Camera2FaceMapper
+import com.example.cameravitals.camera.FillCenterViewportMapper
 import com.example.cameravitals.camera.NormalizedRect
 import com.example.cameravitals.camera.UprightFrameMapper
 import com.example.cameravitals.core.EulerianRespRateEngine
+import com.example.cameravitals.core.HeadPoseMath
 import com.example.cameravitals.core.MeasurementMode
 import com.example.cameravitals.core.PpgHeartRateEngine
 import com.example.cameravitals.core.RppgHeartRateEngine
@@ -330,7 +332,10 @@ class CameraRotationAndVitalsTest {
                 rgbBreathCount = 7,
                 thermalBreathCount = 7,
                 thermalFaceBox = NormalizedRect(0.30f, 0.15f, 0.35f, 0.38f),
-                rgbFaceBox = NormalizedRect(0.32f, 0.16f, 0.30f, 0.28f)
+                rgbFaceBox = NormalizedRect(0.32f, 0.16f, 0.30f, 0.28f),
+                headYawDeg = 14.5,
+                headPitchDeg = -3.2,
+                headRollDeg = 8.0
             )
             assertTrue(ok)
             recorder.stopSession()
@@ -338,8 +343,8 @@ class CameraRotationAndVitalsTest {
 
             val csvLines = File(sessionDir, "thermal_frames.csv").readLines()
             assertEquals(2, csvLines.size)
-            assertTrue(csvLines[0].contains("rgb_breath_count,thermal_breath_count,thermal_face_box,thermal_nostril_box,rgb_face_box"))
-            assertTrue(csvLines[1].contains("alice_demo,7,7"))
+            assertTrue(csvLines[0].contains("rgb_breath_count,thermal_breath_count,thermal_face_box,thermal_nostril_box,rgb_face_box,head_yaw_deg,head_pitch_deg,head_roll_deg"))
+            assertTrue(csvLines[1].contains("alice_demo,7,7") && csvLines[1].contains(",14.5,-3.2,8.0"))
             val meta = File(sessionDir, "session_meta.json").readText()
             assertTrue(meta.contains("\"profile_slug\": \"alice_demo\""))
             assertTrue(meta.contains("\"thermal_breath_count\": 7"))
@@ -365,5 +370,29 @@ class CameraRotationAndVitalsTest {
         } finally {
             tmpOut.deleteRecursively()
         }
+    }
+
+    @Test
+    fun fillCenterViewportMapperPreservesAspectCenterAndInvertsClicksUnderCrop() {
+        // 3:4 portrait camera (aspect 0.75) inside 9:20 full-screen phone viewport (450x1000, aspect 0.45):
+        // dispH = 1000, dispW = 750, cropX = 150, cropY = 0
+        val (cx, cy) = FillCenterViewportMapper.imageNormToViewPx(0.5f, 0.5f, 0.75f, 450f, 1000f)
+        assertEquals(225f, cx, 1e-3f)
+        assertEquals(500f, cy, 1e-3f)
+
+        val (lx, _) = FillCenterViewportMapper.imageNormToViewPx(0.2f, 0.5f, 0.75f, 450f, 1000f)
+        assertEquals(0f, lx, 1e-3f) // 0.2 * 750 - 150 == 0 (left edge of cropped viewport)
+
+        val (nx, ny) = FillCenterViewportMapper.viewPxToImageNorm(225f, 500f, 0.75f, 450f, 1000f)
+        assertEquals(0.5f, nx, 1e-4f)
+        assertEquals(0.5f, ny, 1e-4f)
+
+        val pose = HeadPoseMath.fromUprightLandmarks(
+            leftEyeX = 0.40f, leftEyeY = 0.24f,
+            rightEyeX = 0.58f, rightEyeY = 0.32f,
+            noseX = 0.50f, noseY = 0.35f,
+            chinX = 0.49f, chinY = 0.48f
+        )
+        assertTrue("Clockwise eye tilt must yield positive roll, got ${pose.rollDeg}", pose.rollDeg > 15.0)
     }
 }

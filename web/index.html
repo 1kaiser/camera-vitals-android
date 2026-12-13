@@ -19,6 +19,7 @@
       </div>
     </div>
     <div class="badges">
+      <button id="fullScreenBtn" class="btn btn-pill-ghost" type="button" title="Expand camera capture to full-screen edge-to-edge HUD">Full Screen</button>
       <button id="cardStyleToggleBtn" class="btn btn-pill-ghost" type="button" title="Switch hero card between Overlay and Framed White styles">Card: Overlay</button>
       <span id="backendBadge" class="badge badge-info">Worker: booting...</span>
       <span id="swBadge" class="badge badge-muted">Offline PWA: checking</span>
@@ -71,6 +72,15 @@
       </div>
 
       <article id="heroStageCard" class="card hero-stage-card">
+        <div class="fs-top-hud" id="fsTopHud">
+          <div class="fs-top-left">
+            <span id="fsProfilePill" class="fs-hud-pill">Guest • Auto</span>
+            <button id="fsThermalPill" class="fs-hud-pill" type="button">Thermal</button>
+            <button id="fsFacingPill" class="fs-hud-pill" type="button">Flip Cam</button>
+          </div>
+          <button id="exitFullScreenBtn" class="fs-hud-pill fs-hud-strong" type="button">Charts ✕</button>
+        </div>
+
         <div class="hero-media-wrap">
           <div class="stage-grid" id="stageGrid">
             <div class="stage-frame" id="rgbStageFrame">
@@ -87,6 +97,36 @@
         </div>
 
         <div class="hero-scrim">
+          <div id="heroMetricsOverlay" class="hero-metrics-overlay">
+            <div class="overlay-kpi-grid">
+              <div id="overlayHrTile" class="overlay-kpi-tile">
+                <div class="overlay-kpi-label">Heart Rate</div>
+                <div class="overlay-kpi-num-row">
+                  <span id="overlayHrVal" class="overlay-kpi-val overlay-hr">--</span>
+                  <span class="overlay-kpi-unit">BPM</span>
+                </div>
+                <div id="overlayHrMeta" class="overlay-kpi-sub">Auto-measuring...</div>
+              </div>
+              <div id="overlayRrTile" class="overlay-kpi-tile">
+                <div class="overlay-kpi-label">RGB Chest RR</div>
+                <div class="overlay-kpi-num-row">
+                  <span id="overlayRrVal" class="overlay-kpi-val overlay-rr">--</span>
+                  <span class="overlay-kpi-unit">br/m</span>
+                </div>
+                <div id="overlayRrMeta" class="overlay-kpi-sub">0 breaths • IDLE</div>
+              </div>
+              <div id="overlayThermalTile" class="overlay-kpi-tile hidden">
+                <div class="overlay-kpi-label">Thermal RR</div>
+                <div class="overlay-kpi-num-row">
+                  <span id="overlayThermalVal" class="overlay-kpi-val overlay-thm">--</span>
+                  <span class="overlay-kpi-unit">br/m</span>
+                </div>
+                <div id="overlayThermalMeta" class="overlay-kpi-sub">Waiting...</div>
+              </div>
+            </div>
+            <canvas id="overlaySparkline" class="overlay-sparkline" width="520" height="44"></canvas>
+          </div>
+
           <div class="hero-dots" aria-hidden="true">
             <span class="hero-dot active" data-dot-mode="dual_rppg"></span>
             <span class="hero-dot" data-dot-mode="resp_only"></span>
@@ -105,7 +145,7 @@
             <button id="autoRoiBtn" class="hero-tag-pill active-track" type="button">Auto-Track: On</button>
             <button id="torchBtn" class="hero-tag-pill hidden" type="button">Torch: Off</button>
             <label class="hero-tag-pill toggle-inline">
-              <input id="continuousToggle" type="checkbox" />
+              <input id="continuousToggle" type="checkbox" checked />
               <span>Continuous</span>
             </label>
           </div>

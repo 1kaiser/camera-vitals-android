@@ -16,7 +16,7 @@ Implemented strictly clean-room from published peer-reviewed methods — never d
 | Mode | Camera & Sensors | Supported Surfaces | Core DSP Pipeline (`:vitals-core`) |
 |---|---|---|---|
 | **Finger PPG (HR)** (`finger_ppg`) | Rear camera + LED torch | Android Phones & flash-equipped Tablets (`:app`), mobile Chrome PWA | 5 spatial ROIs (Full, Left, Right, Top, Bottom), `0.67 R + 0.33 G`, `3x` MA clamp, `30-360 BPM` Butterworth bandpass, FFT + `1st+2nd+3rd` harmonic sum |
-| **Dual Front/Back (HR + RR)** (`dual_rppg`) | **Front or Back** RGB camera (+ optional USB Thermal) | **Desktop/Laptop Webcams (`web/`)**, **Android Tablets (`:app`)**, **Android Phones (`:app`)** | Continuous auto-tracked face skin ROI (Camera2 ISP `STATISTICS_FACE_DETECT_MODE_SIMPLE` + YCbCr fallback / Browser `FaceDetector`), Bae et al. `2.5x / 1.4x` chest ROI w/ box-velocity compensation & Eulerian Riesz-pyramid flow (`6-60 br/min`), live `BreathCounter` (`INHALE`/`EXHALE`/`IDLE`), + Facial rPPG (`POS + CHROM`) |
+| **Dual Front/Back (HR + RR)** (`dual_rppg`) | **Front or Back** RGB camera (+ optional USB Thermal) | **Desktop/Laptop Webcams (`web/`)**, **Android Tablets (`:app`)**, **Android Phones (`:app`)** | **MediaPipe 3D Face Landmarker** (`478` landmarks + `3D` pose `Yaw/Pitch/Roll` -> yaw-adaptive cheek rPPG ROI, chin/roll-compensated sternum chest ROI, roll-rectified face patch, & angular motion gating `>50°/s`) + Camera2 ISP & YCbCr fallback, Eulerian Riesz-pyramid flow (`6-60 br/min`), live `BreathCounter` (`INHALE`/`EXHALE`/`IDLE`), & Facial rPPG (`POS + CHROM`) |
 | **Front/Back Chest RR** (`resp_only`) | **Front or Back** RGB camera (+ optional USB Thermal) | Phones, Tablets, Desktop Webcams | Auto-tracked or draggable `80x96` gravity-vertical luma patch, 3-level Riesz pyramid w/ box-velocity compensation & high-speed motion gate, 5-region ensemble + zero-crossing fallback + cumulative breath counter |
 | **Thermal Airflow RR** (`thermal_only`) | USB-C HT-203U / InfiRay / HIK (`256x192`) or UVC thermal webcam | Android Phones/Tablets (`:app`) + Desktop PWA (`web/`) | Pure-Kotlin zero-ML `ThermalFaceTracker` (coarse warm-skin/neck-constriction lock + `64x64` DoG FFT sub-pixel phase correlation + `> 18 px/s` velocity gate), differential nostril vs cool-room `P20` `°C`, NUC step clamp, `0.10-1.00 Hz` bandpass + `BreathCounter` |
 
@@ -35,7 +35,7 @@ Implemented strictly clean-room from published peer-reviewed methods — never d
 
 - **Android (`:app`)**: Tap **`Save .raw`** (runs at up to `25 FPS` on a dedicated non-blocking writer thread using `ArrayBlockingQueue(32)`) to save sessions under `files/thermal_sessions/<profileSlug>/thermal_<timestamp>/`:
   - `%08d_thermal.raw`: lossless little-endian `uint16` `256x192` matrix (`98,304` bytes)
-  - `thermal_frames.csv`: synchronized timestamps, `min/roi/ref/center/max °C`, `hr_bpm`, `rgb_rr_br_min`, `thermal_rr_br_min`, `camera_facing`, `thermal_rot_deg`, `profile_slug`, `rgb_breath_count`, `thermal_breath_count`, and tracked normalized `thermal_face_box` / `thermal_nostril_box` / `rgb_face_box`
+  - `thermal_frames.csv`: synchronized timestamps, `min/roi/ref/center/max °C`, `hr_bpm`, `rgb_rr_br_min`, `thermal_rr_br_min`, `camera_facing`, `thermal_rot_deg`, `profile_slug`, `rgb_breath_count`, `thermal_breath_count`, tracked `thermal_face_box` / `thermal_nostril_box` / `rgb_face_box`, and `head_yaw_deg` / `head_pitch_deg` / `head_roll_deg`
   - `session_meta.json`: resolution, calibration mode (`xtherm_lut` / `ht203u_linear` / `kelvin64`), orientation, breath totals, and tracked ROIs
 - **Python loader for saved `.raw` frames**:
   ```python
@@ -47,22 +47,22 @@ Implemented strictly clean-room from published peer-reviewed methods — never d
 
 ---
 
-## Dual-Archetype Studio Design (`:app` & `web/`)
+## Edge-to-Edge Full-Screen Capture, Overlaid KPIs & Dual-Archetype UI (`:app` & `web/`)
 
-Both the Android Compose app and the Webcam PWA share an airy `#F3F5F9` light-studio card system with a live **`Card: Overlay` / `Card: Framed`** switcher in the top bar:
-- **Overlay Hero (`Card: Overlay`)**: Edge-to-edge camera/thermal stage blending into a warm espresso (or golden-amber thermal) progressive bottom scrim with frosted micro-pills, 4-dot mode indicator, and pure-white pill CTA.
-- **Framed White (`Card: Framed`)**: Elevated `#FFFFFF` `28dp`/`28px` cards with `12px`/`12dp` inset `18px`/`18dp`-rounded viewports/charts, `#F3F4F6` micro-tag pills, and `#4A372B` espresso badges & CTAs.
+Both Android (`:app`) and the Webcam PWA (`web/`) feature **auto-start continuous measurement** on launch and mode switches, `#F3F5F9` light-studio card surfaces, **`Card: Overlay` / `Card: Framed`** style switching, and an edge-to-edge **Full-Screen Capture** HUD (`PreviewView.ScaleType.FILL_CENTER` / CSS `object-fit: cover` mapped accurately via `FillCenterViewportMapper` & `WebcamController._getCoverTransform`):
+- **Option A Progressive Scrim Overlay (`FullScreenCaptureView` / `Full Screen`)**: Overlays live **Heart Rate**, **RGB Chest RR + Breath Count/Phase**, **Thermal RR + Δ**, a translucent dual-wave **live sparkline**, live `Pose Y/P/R` + active-cheek status, floating corner USB Thermal PiP, and pure-white pill CTA directly over the full-bleed camera stream (with warm golden-amber tint when thermal streams), plus a one-tap **`Charts`** pill to open the full waveform/spectrum/DB dashboard.
+- **Dashboard (`Card: Overlay` / `Card: Framed`)**: Pairs a **`28dp`/`28px`** hero card with multi-person SQLite/IndexedDB session charts and CSV/JSON export.
 
 ---
 
-## Verified Desktop, Tablet, Phone PWA & Redmi 13C 5G Previews
+## Verified Desktop, Tablet, Phone PWA & Full-Screen Option A Previews
 
 <table>
 <tr>
-<td width="35%"><a href="docs/images/pwa_desktop_verify.png"><img src="docs/images/pwa_desktop_verify.png" alt="Desktop 1280x800 light-studio PWA Overlay Hero showing 72.0 BPM HR and 16.0 br/min RR via wasmJs worker" width="100%"></a></td>
-<td width="31%"><a href="docs/images/pwa_desktop_framed_verify.png"><img src="docs/images/pwa_desktop_framed_verify.png" alt="Desktop 1280x800 Framed White card variant with espresso pill badges" width="100%"></a></td>
-<td width="17%"><a href="docs/images/pwa_phone_verify.png"><img src="docs/images/pwa_phone_verify.png" alt="Phone 390x844 responsive light-studio PWA Overlay card layout" width="100%"></a></td>
-<td width="17%"><a href="docs/images/pwa_tablet_verify.png"><img src="docs/images/pwa_tablet_verify.png" alt="Tablet 1024x768 two-pane light-studio PWA dashboard" width="100%"></a></td>
+<td width="33%"><a href="docs/images/pwa_desktop_verify.png"><img src="docs/images/pwa_desktop_verify.png" alt="Desktop 1280x800 light-studio PWA Overlay Hero showing 72.0 BPM HR and 16.0 br/min RR via wasmJs worker" width="100%"></a></td>
+<td width="29%"><a href="docs/images/pwa_desktop_framed_verify.png"><img src="docs/images/pwa_desktop_framed_verify.png" alt="Desktop 1280x800 Framed White card variant with espresso pill badges" width="100%"></a></td>
+<td width="19%"><a href="docs/images/pwa_fullscreen_verify.png"><img src="docs/images/pwa_fullscreen_verify.png" alt="Phone 390x844 Full-Screen Option A progressive scrim with overlaid Heart Rate, Chest RR, and translucent sparkline" width="100%"></a></td>
+<td width="19%"><a href="docs/images/pwa_tablet_verify.png"><img src="docs/images/pwa_tablet_verify.png" alt="Tablet 1024x768 two-pane light-studio PWA dashboard" width="100%"></a></td>
 </tr>
 </table>
 
@@ -72,13 +72,13 @@ Both the Android Compose app and the Webcam PWA share an airy `#F3F5F9` light-st
 
 | Target / Suite | Workload / Input | Measured Result |
 |---|---|---|
-| **`:vitals-core:jvmTest`** | 9 synthetic unit tests (PPG, POS rPPG, Eulerian RR + box shift, Thermal RR + gate, `BreathCounter`, `ThermalFaceTracker`, `FaceProfileMatcher`) | **9/9 passed** |
-| **`:vitals-core:wasmJsNodeTest`** | Same 9 synthetic unit tests in Node WasmGC | **9/9 passed** |
-| **`:vitals-core:jsNodeTest`** | Same 9 synthetic unit tests in Node JS(IR) | **9/9 passed** |
-| **`:app:testDebugUnitTest`** | 9 unit tests (rotations/inverse Camera2 mapping, YUV, `Xtherm` + `ThermalRawCodec`, per-profile `ThermalFrameRecorder`, SQLite CSV helper, `OnDeviceBenchmark`) | **9/9 passed**; host JVM: PPG **`0.003 ms`**, rPPG **`0.008 ms`**, RR **`0.686 ms`**, Thermal RR **`0.022 ms`**, `ThermalFaceTracker` **`6.290 ms/frame`** (`rgbBreaths=5`, `thermalBreaths=5`, `passed: true`) |
-| **Redmi 13C 5G (`23124RN87I`) ADB** | Baseline on-device `OnDeviceBenchmark` (`arm64-v8a`) | PPG **`0.351 ms/frame`**, rPPG **`0.369 ms/frame`**, RR **`9.978 ms/frame`** incl. synthetic gen, `passed: true` *(updated breath-count + auto-track APK built cleanly as `app-debug.apk`)* |
-| **Headless Chrome PWA (`verify_pwa_chrome.py`)** | Live `640x480 @ 30 FPS` `.y4m` stream in `wasmJs` Web Worker (`16s` + IndexedDB v2 enrollment check) | **`HR = 72.01 BPM`**, **`RR = 16.25 br/min`**, **`Breaths = 3 (INHALE)`**, **`Profiles = 2`**, `0` JS errors |
-| **Android Debug APK (`:app:assembleDebug`)** | Gradle AGP `9.0.1` + Kotlin `2.3.20` + CameraX `1.3.1` + USB Host Bulk-UVC | Built `app-debug.apk` cleanly (`minSdk 24`, `targetSdk 36`) |
+| **`:vitals-core:jvmTest`** | 10 synthetic unit tests (PPG, POS rPPG, Eulerian RR + box shift, Thermal RR + gate, `BreathCounter`, `ThermalFaceTracker`, `FaceProfileMatcher`, `HeadPoseMath` 3D matrix + cheek/roll/omega) | **10/10 passed** |
+| **`:vitals-core:wasmJsNodeTest`** | Same 10 synthetic unit tests in Node WasmGC | **10/10 passed** |
+| **`:vitals-core:jsNodeTest`** | Same 10 synthetic unit tests in Node JS(IR) | **10/10 passed** |
+| **`:app:testDebugUnitTest`** | 10 unit tests (rotations/inverse Camera2 mapping, `FillCenterViewportMapper`, `HeadPoseMath`, YUV, `Xtherm` + `ThermalRawCodec`, per-profile `ThermalFrameRecorder` w/ pose CSV, `OnDeviceBenchmark`) | **10/10 passed** |
+| **Redmi 13C 5G (`23124RN87I`) ADB** | Baseline on-device `OnDeviceBenchmark` (`arm64-v8a`) | PPG **`0.351 ms/frame`**, rPPG **`0.369 ms/frame`**, RR **`9.978 ms/frame`** incl. synthetic gen, `passed: true` |
+| **Headless Chrome PWA (`verify_pwa_chrome.py`)** | Auto-started live `640x480 @ 30 FPS` `.y4m` stream in `wasmJs` Web Worker (`16s` + Option A full-screen + IndexedDB v2 enrollment) | **`HR = 72.01 BPM`**, **`RR = 16.01 br/min`**, **`Breaths = 3 (INHALE)`**, **`Profiles = 2`**, `0` JS errors |
+| **Android Debug APK (`:app:assembleDebug`)** | Gradle AGP `9.0.1` + Kotlin `2.3.20` + CameraX `1.3.1` + MediaPipe Tasks Vision `0.10.26` (`face_landmarker.task`) + USB Host Bulk-UVC | Built `app-debug.apk` cleanly (`minSdk 24`, `targetSdk 36`) |
 
 ---
 

@@ -81,14 +81,17 @@ class ThermalFrameRecorder(private val rootSessionsDir: File) {
         val thermalBreathCount: Int,
         val thermalFaceBox: NormalizedRect?,
         val thermalNostrilBox: NormalizedRect?,
-        val rgbFaceBox: NormalizedRect?
+        val rgbFaceBox: NormalizedRect?,
+        val headYawDeg: Double?,
+        val headPitchDeg: Double?,
+        val headRollDeg: Double?
     )
 
     companion object {
         private const val TAG = "ThermalFrameRecorder"
         private const val QUEUE_CAPACITY = 32
         private const val CSV_HEADER =
-            "frame_idx,timestamp_ms,raw_file,width,height,min_c,roi_mean_c,ref_mean_c,center_c,max_c,hr_bpm,rgb_rr_br_min,thermal_rr_br_min,camera_facing,thermal_rot_deg,profile_slug,rgb_breath_count,thermal_breath_count,thermal_face_box,thermal_nostril_box,rgb_face_box"
+            "frame_idx,timestamp_ms,raw_file,width,height,min_c,roi_mean_c,ref_mean_c,center_c,max_c,hr_bpm,rgb_rr_br_min,thermal_rr_br_min,camera_facing,thermal_rot_deg,profile_slug,rgb_breath_count,thermal_breath_count,thermal_face_box,thermal_nostril_box,rgb_face_box,head_yaw_deg,head_pitch_deg,head_roll_deg"
     }
 
     private val queue = ArrayBlockingQueue<QueuedFrame>(QUEUE_CAPACITY)
@@ -174,7 +177,10 @@ class ThermalFrameRecorder(private val rootSessionsDir: File) {
         rgbBreathCount: Int = 0,
         thermalBreathCount: Int = 0,
         thermalFaceBox: NormalizedRect? = null,
-        rgbFaceBox: NormalizedRect? = null
+        rgbFaceBox: NormalizedRect? = null,
+        headYawDeg: Double? = null,
+        headPitchDeg: Double? = null,
+        headRollDeg: Double? = null
     ): Boolean {
         if (!recording.get()) return false
         val dir = activeDir ?: return false
@@ -220,7 +226,10 @@ class ThermalFrameRecorder(private val rootSessionsDir: File) {
                 thermalBreathCount = thermalBreathCount,
                 thermalFaceBox = thermalFaceBox,
                 thermalNostrilBox = roi,
-                rgbFaceBox = rgbFaceBox
+                rgbFaceBox = rgbFaceBox,
+                headYawDeg = headYawDeg,
+                headPitchDeg = headPitchDeg,
+                headRollDeg = headRollDeg
             )
         )
         if (!ok) droppedFrames.incrementAndGet()
@@ -270,7 +279,7 @@ class ThermalFrameRecorder(private val rootSessionsDir: File) {
 
         val row = String.format(
             Locale.US,
-            "%d,%d,%s,%d,%d,%.3f,%.3f,%s,%.3f,%.3f,%s,%s,%s,%s,%d,%s,%d,%d,%s,%s,%s",
+            "%d,%d,%s,%d,%d,%.3f,%.3f,%s,%.3f,%.3f,%s,%s,%s,%s,%d,%s,%d,%d,%s,%s,%s,%s,%s,%s",
             item.frameIdx,
             item.timestampMs,
             rawName,
@@ -291,7 +300,10 @@ class ThermalFrameRecorder(private val rootSessionsDir: File) {
             item.thermalBreathCount,
             formatBoxCompact(item.thermalFaceBox),
             formatBoxCompact(item.thermalNostrilBox),
-            formatBoxCompact(item.rgbFaceBox)
+            formatBoxCompact(item.rgbFaceBox),
+            item.headYawDeg?.let { String.format(Locale.US, "%.1f", it) } ?: "",
+            item.headPitchDeg?.let { String.format(Locale.US, "%.1f", it) } ?: "",
+            item.headRollDeg?.let { String.format(Locale.US, "%.1f", it) } ?: ""
         )
         FileOutputStream(File(item.sessionDir, "thermal_frames.csv"), true).bufferedWriter().use { bw ->
             bw.write(row)

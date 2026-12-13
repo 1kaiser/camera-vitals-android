@@ -332,4 +332,66 @@ class VitalsCoreTest {
         val matched = FaceProfileMatcher.matchProfile(personADim, listOf("alice" to personA, "bob" to personB))
         assertTrue(matched?.profileId == "alice", "Expected match alice, got ${matched?.profileId}")
     }
+
+    @Test
+    fun headPoseMathDecomposesRotationMatricesAndCompensatesRollAndYaw() {
+        // 1. Pure yaw +25 deg around +Y in OpenGL column-major order (tz = -50 in m[14])
+        val yawRad = 25.0 * kotlin.math.PI / 180.0
+        val cy = kotlin.math.cos(yawRad).toFloat()
+        val sy = kotlin.math.sin(yawRad).toFloat()
+        val colMajorYaw = floatArrayOf(
+            cy, 0f, -sy, 0f,
+            0f, 1f, 0f, 0f,
+            sy, 0f, cy, 0f,
+            0f, 0f, -50f, 1f
+        )
+        val yawPose = HeadPoseMath.fromMatrix4x4(colMajorYaw)
+        assertTrue(abs(yawPose.yawDeg - 25.0) < 0.3, "Expected yaw ~25 deg, got ${yawPose.yawDeg}")
+        assertTrue(abs(yawPose.pitchDeg) < 0.3, "Expected pitch ~0 deg, got ${yawPose.pitchDeg}")
+        assertTrue(abs(yawPose.rollDeg) < 0.3, "Expected roll ~0 deg, got ${yawPose.rollDeg}")
+        assertTrue(yawPose.activeCheek == "LEFT_CHEEK", "Expected LEFT_CHEEK at +25 yaw, got ${yawPose.activeCheek}")
+
+        // Negative yaw via horizontal mirroring should pick RIGHT_CHEEK & freeze steep >26 deg profiles
+        val mirroredSteep = HeadPoseMath.fromMatrix4x4(
+            floatArrayOf(
+                kotlin.math.cos(30.0 * kotlin.math.PI / 180.0).toFloat(), 0f, -kotlin.math.sin(30.0 * kotlin.math.PI / 180.0).toFloat(), 0f,
+                0f, 1f, 0f, 0f,
+                kotlin.math.sin(30.0 * kotlin.math.PI / 180.0).toFloat(), 0f, kotlin.math.cos(30.0 * kotlin.math.PI / 180.0).toFloat(), 0f,
+                0f, 0f, -50f, 1f
+            ),
+            mirrorHorizontal = true
+        )
+        assertTrue(abs(mirroredSteep.yawDeg + 30.0) < 0.3, "Expected yaw ~-30 deg mirrored, got ${mirroredSteep.yawDeg}")
+        assertTrue(mirroredSteep.activeCheek == "RIGHT_CHEEK", "Expected RIGHT_CHEEK, got ${mirroredSteep.activeCheek}")
+        assertTrue(HeadPoseMath.shouldFreezeProfileMatch(mirroredSteep), "Expected profile match freeze at -30 deg")
+
+        // 2. Row-major matrix with clockwise +20 deg roll (tz = -50 in m[11])
+        val rollRad = 20.0 * kotlin.math.PI / 180.0
+        val cr = kotlin.math.cos(rollRad).toFloat()
+        val sr = kotlin.math.sin(rollRad).toFloat()
+        val rowMajorRoll = floatArrayOf(
+            cr, sr, 0f, 0f,
+            -sr, cr, 0f, 0f,
+            0f, 0f, 1f, -50f,
+            0f, 0f, 0f, 1f
+        )
+        val rollPose = HeadPoseMath.fromMatrix4x4(rowMajorRoll)
+        assertTrue(abs(rollPose.rollDeg - 20.0) < 0.3, "Expected roll ~20 deg, got ${rollPose.rollDeg}")
+
+        val faceBox = TrackedBox(0.35f, 0.12f, 0.30f, 0.28f)
+        val neutralBoxes = HeadPoseMath.computeAdaptiveBoxes(faceBox, pose = yawPose.copy(yawDeg = 0.0, rollDeg = 0.0))
+        val tiltedBoxes = HeadPoseMath.computeAdaptiveBoxes(faceBox, pose = rollPose)
+        val yawBoxes = HeadPoseMath.computeAdaptiveBoxes(faceBox, pose = yawPose)
+        assertTrue(tiltedBoxes.torsoBox.x < neutralBoxes.torsoBox.x - 0.01f, "Positive roll must shift sternum box left")
+        assertTrue(yawBoxes.rppgFaceBox.x <= faceBox.x + 0.02f && yawBoxes.rppgFaceBox.w < faceBox.w, "LEFT_CHEEK ROI should focus on viewer-left half")
+
+        // 3. Angular velocity motion gate (> 50 deg/s triggers motionGated = true)
+        val fastTurn = HeadPoseMath.withAngularMotion(
+            prev = rollPose,
+            prevTsMs = 1000.0,
+            cur = rollPose.copy(yawDeg = 22.0),
+            tsMs = 1080.0
+        )
+        assertTrue(fastTurn.angularSpeedDegPerSec > 50.0 && fastTurn.motionGated, "Rapid yaw turn should set motionGated=true")
+    }
 }

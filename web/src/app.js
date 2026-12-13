@@ -23,6 +23,21 @@ const TARGET_DURATION_SEC = 30.0;
 const MAX_THERMAL_FRAMES = 900;
 
 const els = {
+  fullScreenBtn: document.getElementById('fullScreenBtn'),
+  exitFullScreenBtn: document.getElementById('exitFullScreenBtn'),
+  fsProfilePill: document.getElementById('fsProfilePill'),
+  fsThermalPill: document.getElementById('fsThermalPill'),
+  fsFacingPill: document.getElementById('fsFacingPill'),
+  overlayHrTile: document.getElementById('overlayHrTile'),
+  overlayHrVal: document.getElementById('overlayHrVal'),
+  overlayHrMeta: document.getElementById('overlayHrMeta'),
+  overlayRrTile: document.getElementById('overlayRrTile'),
+  overlayRrVal: document.getElementById('overlayRrVal'),
+  overlayRrMeta: document.getElementById('overlayRrMeta'),
+  overlayThermalTile: document.getElementById('overlayThermalTile'),
+  overlayThermalVal: document.getElementById('overlayThermalVal'),
+  overlayThermalMeta: document.getElementById('overlayThermalMeta'),
+  overlaySparkline: document.getElementById('overlaySparkline'),
   cardStyleToggleBtn: document.getElementById('cardStyleToggleBtn'),
   backendBadge: document.getElementById('backendBadge'),
   swBadge: document.getElementById('swBadge'),
@@ -85,6 +100,9 @@ const els = {
 
 let currentMode = 'dual_rppg';
 let isMeasuring = false;
+let userManuallyStopped = false;
+let isFullScreenCapture = false;
+let enteredBrowserFullscreen = false;
 let workerReady = false;
 let workerBackend = 'booting';
 let workerBusy = false;
@@ -92,6 +110,7 @@ let lastSnapshot = null;
 let traceRows = [];
 let deferredInstallPrompt = null;
 let savedCurrentRun = false;
+let nextContinuousLogSec = 30.0;
 
 let profiles = [DEFAULT_PROFILE];
 let activeProfile = DEFAULT_PROFILE;
@@ -157,6 +176,7 @@ window.__VITALS_DEBUG__ = {
     workerBackend,
     currentMode,
     isMeasuring,
+    fullScreenCapture: isFullScreenCapture,
     lastSnapshot,
     traceCount: traceRows.length,
     thermalConnected: Boolean(thermalStream),
@@ -167,6 +187,7 @@ window.__VITALS_DEBUG__ = {
     lastMatchScore,
     capabilities: cam.capabilities,
   }),
+  setFullScreenCapture: (enable) => setFullScreenCapture(Boolean(enable)),
   enrollTestProfile: (name, rgb32Latin1) => new Promise((resolve) => {
     const reqId = ++workerReqSeq;
     const prevHandler = window.__VITALS_DEBUG__._pendingEnrollResolve;
@@ -219,7 +240,65 @@ function syncHeroChrome() {
     const thermalWarm = currentMode === 'thermal_only' || Boolean(thermalStream);
     els.heroStageCard.classList.toggle('hero-thermal-tone', thermalWarm);
   }
+  if (els.fsProfilePill) {
+    const lockTag = profileSelectionLocked ? 'Locked' : (lastMatchScore !== null ? `${Math.round(lastMatchScore * 100)}%` : 'Auto');
+    els.fsProfilePill.textContent = `${activeProfile?.name || 'Guest'} • ${lockTag}`;
+  }
+  if (els.fsThermalPill) {
+    els.fsThermalPill.textContent = thermalStream ? 'Thermal: On' : 'Thermal';
+  }
+  if (els.fsFacingPill) {
+    els.fsFacingPill.textContent = cam.mirror ? 'Flip -> Back' : 'Flip -> Front';
+  }
+  if (els.overlayHrTile) {
+    els.overlayHrTile.classList.toggle('hidden', currentMode === 'resp_only' || currentMode === 'thermal_only');
+  }
+  if (els.overlayRrTile) {
+    els.overlayRrTile.classList.toggle('hidden', currentMode === 'finger_ppg' || currentMode === 'thermal_only');
+  }
+  if (els.overlayThermalTile) {
+    els.overlayThermalTile.classList.toggle('hidden', currentMode !== 'thermal_only' && !thermalStream);
+  }
 }
+
+async function setFullScreenCapture(enable) {
+  isFullScreenCapture = Boolean(enable);
+  document.body.classList.toggle('fullscreen-capture', isFullScreenCapture);
+  if (els.fullScreenBtn) {
+    els.fullScreenBtn.textContent = isFullScreenCapture ? 'Exit Full' : 'Full Screen';
+  }
+  try {
+    if (isFullScreenCapture && !document.fullscreenElement && document.documentElement.requestFullscreen) {
+      await document.documentElement.requestFullscreen();
+      enteredBrowserFullscreen = true;
+    } else if (!isFullScreenCapture && document.fullscreenElement && document.exitFullscreen) {
+      await document.exitFullscreen();
+      enteredBrowserFullscreen = false;
+    }
+  } catch (_) {
+    enteredBrowserFullscreen = false;
+  }
+  requestAnimationFrame(() => {
+    cam._syncOverlaySize();
+    cam.drawOverlay(lastSnapshot);
+  });
+}
+
+els.fullScreenBtn?.addEventListener('click', () => setFullScreenCapture(!isFullScreenCapture));
+els.exitFullScreenBtn?.addEventListener('click', () => setFullScreenCapture(false));
+els.fsThermalPill?.addEventListener('click', connectSecondaryThermal);
+els.fsFacingPill?.addEventListener('click', () => els.mirrorBtn.click());
+
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && enteredBrowserFullscreen && isFullScreenCapture) {
+    enteredBrowserFullscreen = false;
+    isFullScreenCapture = false;
+    document.body.classList.remove('fullscreen-capture');
+    if (els.fullScreenBtn) els.fullScreenBtn.textContent = 'Full Screen';
+    cam._syncOverlaySize();
+    cam.drawOverlay(lastSnapshot);
+  }
+});
 
 els.cardStyleToggleBtn?.addEventListener('click', () => {
   const cur = document.body.dataset.heroStyle === 'framed' ? 'framed' : 'overlay';
@@ -233,6 +312,9 @@ worker.onmessage = async (ev) => {
     workerBackend = msg.backend;
     els.backendBadge.textContent = `Worker: ${msg.backend}`;
     els.backendBadge.className = 'badge badge-good';
+    if (!isMeasuring && !userManuallyStopped) {
+      startMeasurement();
+    }
     return;
   }
   if (msg.type === 'profile_descriptor') {
@@ -345,6 +427,7 @@ function updateProfileUi() {
   els.historyTitle.textContent = els.filterAllToggle.checked
     ? 'History DB (All People)'
     : `History DB: ${activeProfile.name}`;
+  syncHeroChrome();
 }
 
 els.profileSelect.addEventListener('change', async () => {
@@ -619,6 +702,9 @@ els.modeTabs.forEach((btn) => {
     });
     updateModePlaceholders();
     syncHeroChrome();
+    if (!userManuallyStopped && workerReady) {
+      await startMeasurement();
+    }
   });
 });
 
@@ -647,8 +733,13 @@ els.torchBtn.addEventListener('click', async () => {
 });
 
 els.startStopBtn.addEventListener('click', async () => {
-  if (isMeasuring) stopMeasurement();
-  else await startMeasurement();
+  if (isMeasuring) {
+    userManuallyStopped = true;
+    stopMeasurement();
+  } else {
+    userManuallyStopped = false;
+    await startMeasurement();
+  }
 });
 
 els.exportCsvBtn.addEventListener('click', () => {
@@ -667,6 +758,7 @@ async function startMeasurement() {
     await ensureCameraStarted();
     traceRows = [];
     savedCurrentRun = false;
+    nextContinuousLogSec = 30.0;
     lastSnapshot = null;
     workerBusy = false;
 
@@ -766,9 +858,13 @@ function updateDashboard(snap) {
     els.hrValue.textContent = hr.bpm > 0 ? hr.bpm.toFixed(1) : '--';
     els.hrMeta.textContent = `SQI: ${(hr.confidenceSqi * 100).toFixed(0)}% • SNR: ${hr.snrDb.toFixed(1)} dB • Contact: ${hr.contactOk ? 'OK' : 'Wait'}`;
     applyQualityBadge(els.hrQualityBadge, hr);
+    if (els.overlayHrVal) els.overlayHrVal.textContent = hr.bpm > 0 ? hr.bpm.toFixed(1) : '--';
+    if (els.overlayHrMeta) els.overlayHrMeta.textContent = `SQI ${(hr.confidenceSqi * 100).toFixed(0)}% • ${hr.snrDb.toFixed(1)} dB`;
   } else {
     els.hrValue.textContent = '--';
     applyQualityBadge(els.hrQualityBadge, null, 'OFF');
+    if (els.overlayHrVal) els.overlayHrVal.textContent = '--';
+    if (els.overlayHrMeta) els.overlayHrMeta.textContent = 'Auto-measuring...';
   }
 
   if (rr) {
@@ -779,9 +875,13 @@ function updateDashboard(snap) {
     const motTag = rr.rigidMotionFlag ? ' • Motion!' : '';
     els.rrMeta.textContent = `${bCount} breaths • ${bPhase} • SQI ${(rr.confidenceSqi * 100).toFixed(0)}%${zcTag}${motTag}`;
     applyQualityBadge(els.rrQualityBadge, rr);
+    if (els.overlayRrVal) els.overlayRrVal.textContent = rr.breathsPerMin > 0 ? rr.breathsPerMin.toFixed(1) : '--';
+    if (els.overlayRrMeta) els.overlayRrMeta.textContent = `${bCount}b • ${bPhase} • ${(rr.confidenceSqi * 100).toFixed(0)}%`;
   } else {
     els.rrValue.textContent = '--';
     applyQualityBadge(els.rrQualityBadge, null, 'OFF');
+    if (els.overlayRrVal) els.overlayRrVal.textContent = '--';
+    if (els.overlayRrMeta) els.overlayRrMeta.textContent = '0b • IDLE';
   }
 
   if (trr) {
@@ -791,9 +891,15 @@ function updateDashboard(snap) {
     const tbPhase = trr.breathPhase || 'IDLE';
     els.thermalMeta.textContent = `${tbCount} breaths • ${tbPhase} • Swing ${trr.roiSwingTempC.toFixed(2)} °C`;
     applyQualityBadge(els.thermalQualityBadge, trr);
+    if (els.overlayThermalTile) els.overlayThermalTile.classList.remove('hidden');
+    if (els.overlayThermalVal) els.overlayThermalVal.textContent = trr.breathsPerMin > 0 ? trr.breathsPerMin.toFixed(1) : '--';
+    if (els.overlayThermalMeta) els.overlayThermalMeta.textContent = `${tbCount}b • ${tbPhase} • ${trr.roiMeanTempC.toFixed(1)}°C`;
     if (snap.rrAgreementDeltaBrMin !== null && snap.rrAgreementDeltaBrMin !== undefined) {
       els.deltaValue.textContent = snap.rrAgreementDeltaBrMin.toFixed(1);
       els.deltaMeta.textContent = `ROI ${trr.roiMeanTempC.toFixed(1)} °C`;
+      if (els.overlayThermalMeta) {
+        els.overlayThermalMeta.textContent = `${tbCount}b • ${tbPhase} • Δ${snap.rrAgreementDeltaBrMin.toFixed(1)}`;
+      }
     }
   }
 
@@ -811,16 +917,67 @@ function updateDashboard(snap) {
 
   cam.drawOverlay(snap);
   drawWaveforms(hr?.waveform || [], rr?.waveform || [], trr?.waveform || []);
+  drawOverlaySparkline(hr?.waveform || [], rr?.waveform || [], trr?.waveform || []);
   drawSpectra(hr, rr, trr);
 
-  if (snap.progress >= 1.0 && !savedCurrentRun) {
-    savedCurrentRun = true;
-    persistSnapshotToDb(snap).then(renderHistory);
-
+  if (snap.progress >= 1.0) {
     if (!els.continuousToggle.checked) {
+      if (!savedCurrentRun) {
+        savedCurrentRun = true;
+        persistSnapshotToDb(snap).then(renderHistory);
+      }
       els.statusLine.textContent = `30-second measurement complete for ${activeProfile.name}. Logged to IndexedDB.`;
       stopMeasurement();
+    } else if (snap.elapsedSec >= nextContinuousLogSec) {
+      nextContinuousLogSec = snap.elapsedSec + 30.0;
+      persistSnapshotToDb(snap).then(renderHistory);
     }
+  }
+}
+
+function drawOverlaySparkline(hrWave, rrWave, thermalWave) {
+  const c = els.overlaySparkline;
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  const w = c.width;
+  const h = c.height;
+  ctx.clearRect(0, 0, w, h);
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.18)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, h * 0.5);
+  ctx.lineTo(w, h * 0.5);
+  ctx.stroke();
+
+  const plotCurve = (arr, color, yCenter, ampScale) => {
+    if (!arr || arr.length < 2) return;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    for (let i = 0; i < arr.length; i++) {
+      const x = (i / (arr.length - 1)) * w;
+      const clamped = Math.max(-3.0, Math.min(3.0, arr[i]));
+      const y = yCenter - clamped * ampScale;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  };
+
+  const curves = [];
+  if (hrWave.length > 1) curves.push([hrWave, '#fda4af']);
+  if (rrWave.length > 1) curves.push([rrWave, '#6ee7b7']);
+  if (thermalWave.length > 1) curves.push([thermalWave, '#fcd34d']);
+  if (curves.length === 1) {
+    plotCurve(curves[0][0], curves[0][1], h * 0.50, h * 0.14);
+  } else if (curves.length === 2) {
+    plotCurve(curves[0][0], curves[0][1], h * 0.34, h * 0.10);
+    plotCurve(curves[1][0], curves[1][1], h * 0.70, h * 0.10);
+  } else if (curves.length >= 3) {
+    plotCurve(curves[0][0], curves[0][1], h * 0.24, h * 0.08);
+    plotCurve(curves[1][0], curves[1][1], h * 0.52, h * 0.08);
+    plotCurve(curves[2][0], curves[2][1], h * 0.78, h * 0.08);
   }
 }
 

@@ -1,15 +1,23 @@
 package com.example.cameravitals.camera
 
+import android.graphics.Bitmap
 import android.graphics.Rect
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
 import com.example.cameravitals.core.FaceProfileMatcher
+import com.example.cameravitals.core.HeadPose
+import com.example.cameravitals.core.HeadPoseMath
 import com.example.cameravitals.core.MeasurementMode
+import com.example.cameravitals.core.TrackedBox
 import com.example.cameravitals.core.VitalsConstants
 import java.nio.ByteBuffer
 import java.util.Arrays
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
 
 data class NormalizedRect(
     val x: Float,
@@ -26,8 +34,93 @@ data class AnalyzedFramePayload(
     val torsoLuma: FloatArray?,
     val usedTorsoRoi: NormalizedRect? = null,
     val detectedFaceBox: NormalizedRect? = null,
-    val facePatchRgb32: FloatArray? = null
+    val facePatchRgb32: FloatArray? = null,
+    val uprightAspect: Float = 0.75f,
+    val headPose: HeadPose? = null,
+    val chinNormX: Float? = null,
+    val chinNormY: Float? = null,
+    val rppgFaceBox: NormalizedRect? = null
 )
+
+/**
+ * Pure mapping between normalized upright camera frame coordinates [0..1]^2 and
+ * `PreviewView.ScaleType.FILL_CENTER` displayed viewport pixel coordinates (zero pillarbox).
+ */
+object FillCenterViewportMapper {
+    data class MappedRect(
+        val left: Float,
+        val top: Float,
+        val width: Float,
+        val height: Float
+    )
+
+    private fun layoutParams(imgAspect: Float, viewW: Float, viewH: Float): FloatArray {
+        val safeW = viewW.coerceAtLeast(1f)
+        val safeH = viewH.coerceAtLeast(1f)
+        val safeAspect = imgAspect.coerceAtLeast(0.1f)
+        val viewAspect = safeW / safeH
+        val dispW: Float
+        val dispH: Float
+        if (viewAspect >= safeAspect) {
+            dispW = safeW
+            dispH = safeW / safeAspect
+        } else {
+            dispH = safeH
+            dispW = safeH * safeAspect
+        }
+        val cropX = (dispW - safeW) * 0.5f
+        val cropY = (dispH - safeH) * 0.5f
+        return floatArrayOf(dispW, dispH, cropX, cropY)
+    }
+
+    fun imageNormToViewPx(
+        u: Float,
+        v: Float,
+        imgAspect: Float,
+        viewW: Float,
+        viewH: Float
+    ): Pair<Float, Float> {
+        val p = layoutParams(imgAspect, viewW, viewH)
+        return (u * p[0] - p[2]) to (v * p[1] - p[3])
+    }
+
+    fun viewPxToImageNorm(
+        xPx: Float,
+        yPx: Float,
+        imgAspect: Float,
+        viewW: Float,
+        viewH: Float
+    ): Pair<Float, Float> {
+        val p = layoutParams(imgAspect, viewW, viewH)
+        return ((xPx + p[2]) / p[0]) to ((yPx + p[3]) / p[1])
+    }
+
+    fun deltaViewPxToImageNorm(
+        dxPx: Float,
+        dyPx: Float,
+        imgAspect: Float,
+        viewW: Float,
+        viewH: Float
+    ): Pair<Float, Float> {
+        val p = layoutParams(imgAspect, viewW, viewH)
+        return (dxPx / p[0]) to (dyPx / p[1])
+    }
+
+    fun normRectToViewRect(
+        rect: NormalizedRect,
+        imgAspect: Float,
+        viewW: Float,
+        viewH: Float
+    ): MappedRect {
+        val p = layoutParams(imgAspect, viewW, viewH)
+        return MappedRect(
+            left = rect.x * p[0] - p[2],
+            top = rect.y * p[1] - p[3],
+            width = rect.w * p[0],
+            height = rect.h * p[1]
+        )
+    }
+}
 
 /**
  * Pure mapping between upright display-normalized coordinates [0..1]^2 and
@@ -163,7 +256,8 @@ class CameraVitalsAnalyzer(
     private val mirrorProvider: () -> Boolean,
     private val onAnalyzed: (AnalyzedFramePayload) -> Unit,
     private val autoTrackProvider: () -> Boolean = { true },
-    private val ispFaceProvider: () -> NormalizedRect? = { null }
+    private val ispFaceProvider: () -> NormalizedRect? = { null },
+    private val poseDetector: MediaPipeFacePoseDetector? = null
 ) : ImageAnalysis.Analyzer {
 
     private val torsoBuffer = FloatArray(VitalsConstants.DEFAULT_TORSO_WIDTH * VitalsConstants.DEFAULT_TORSO_HEIGHT)
@@ -172,6 +266,9 @@ class CameraVitalsAnalyzer(
     private val skinXs = FloatArray(48 * 36)
     private val skinYs = FloatArray(48 * 36)
     private var frameSeq: Int = 0
+    private var poseBitmap: Bitmap? = null
+    private var posePixels: IntArray? = null
+    private var latestPoseResult: PoseDetectionResult? = null
 
     override fun analyze(image: ImageProxy) {
         try {
@@ -196,6 +293,11 @@ class CameraVitalsAnalyzer(
             val vPixStride = vPlane.pixelStride
 
             val rot = image.imageInfo.rotationDegrees
+            val uprightAspect = if (rot == 90 || rot == 270) {
+                h.toFloat() / w.toFloat()
+            } else {
+                w.toFloat() / h.toFloat()
+            }
             val timestampMs = image.imageInfo.timestamp / 1_000_000.0
             val mode = modeProvider()
 
@@ -213,7 +315,8 @@ class CameraVitalsAnalyzer(
                             mode = mode,
                             fingerRois = rois,
                             faceRgb = null,
-                            torsoLuma = null
+                            torsoLuma = null,
+                            uprightAspect = uprightAspect
                         )
                     )
                 }
@@ -221,8 +324,24 @@ class CameraVitalsAnalyzer(
                 MeasurementMode.DUAL_WEBCAM_RPPG_RR, MeasurementMode.RESPIRATORY_ONLY -> {
                     val seq = frameSeq++
                     val mirror = mirrorProvider()
+                    if (poseDetector != null && (seq % 2 == 0)) {
+                        val bmp = fillUprightPoseBitmap(
+                            uprightAspect, w, h, rot, mirror,
+                            yBuf, yRowStride, yPixStride,
+                            uBuf, uRowStride, uPixStride,
+                            vBuf, vRowStride, vPixStride
+                        )
+                        val poseRes = poseDetector.detectFromUprightBitmap(bmp, timestampMs.toLong())
+                        if (poseRes != null) {
+                            latestPoseResult = poseRes
+                        } else if (seq % 6 == 0) {
+                            latestPoseResult = null
+                        }
+                    }
+
+                    val activePose = latestPoseResult
                     val ispFace = ispFaceProvider()
-                    val detectedFace = ispFace ?: if (autoTrackProvider() && (seq % 4 == 0)) {
+                    val detectedFace = activePose?.faceBox ?: ispFace ?: if (autoTrackProvider() && (seq % 4 == 0)) {
                         detectYCbCrSkinFaceBox(
                             w, h, rot, mirror,
                             yBuf, yRowStride, yPixStride,
@@ -233,10 +352,23 @@ class CameraVitalsAnalyzer(
 
                     val faceRoi = faceRoiProvider()
                     val torsoRoi = torsoRoiProvider()
+                    val headPose = activePose?.headPose
+                    val adaptive = HeadPoseMath.computeAdaptiveBoxes(
+                        faceBox = TrackedBox(faceRoi.x, faceRoi.y, faceRoi.w, faceRoi.h),
+                        chinX = activePose?.chinNormX,
+                        chinY = activePose?.chinNormY,
+                        pose = headPose
+                    )
+                    val rppgFaceBox = NormalizedRect(
+                        adaptive.rppgFaceBox.x,
+                        adaptive.rppgFaceBox.y,
+                        adaptive.rppgFaceBox.w,
+                        adaptive.rppgFaceBox.h
+                    )
 
                     val faceRgb = if (mode == MeasurementMode.DUAL_WEBCAM_RPPG_RR) {
                         extractFaceRgb(
-                            faceRoi,
+                            rppgFaceBox,
                             w, h, rot, mirror,
                             yBuf, yRowStride, yPixStride,
                             uBuf, uRowStride, uPixStride,
@@ -250,7 +382,8 @@ class CameraVitalsAnalyzer(
                             w, h, rot, mirror,
                             yBuf, yRowStride, yPixStride,
                             uBuf, uRowStride, uPixStride,
-                            vBuf, vRowStride, vPixStride
+                            vBuf, vRowStride, vPixStride,
+                            rollDeg = (headPose?.rollDeg ?: 0.0).toFloat()
                         )
                     } else null
 
@@ -270,7 +403,12 @@ class CameraVitalsAnalyzer(
                             torsoLuma = torsoBuffer.copyOf(),
                             usedTorsoRoi = torsoRoi,
                             detectedFaceBox = detectedFace,
-                            facePatchRgb32 = facePatch
+                            facePatchRgb32 = facePatch,
+                            uprightAspect = uprightAspect,
+                            headPose = headPose,
+                            chinNormX = activePose?.chinNormX,
+                            chinNormY = activePose?.chinNormY,
+                            rppgFaceBox = rppgFaceBox
                         )
                     )
                 }
@@ -461,6 +599,50 @@ class CameraVitalsAnalyzer(
         )
     }
 
+    private fun fillUprightPoseBitmap(
+        uprightAspect: Float,
+        w: Int,
+        h: Int,
+        rot: Int,
+        mirror: Boolean,
+        yBuf: ByteBuffer, yRowStride: Int, yPixStride: Int,
+        uBuf: ByteBuffer, uRowStride: Int, uPixStride: Int,
+        vBuf: ByteBuffer, vRowStride: Int, vPixStride: Int
+    ): Bitmap {
+        val bw = if (uprightAspect >= 1f) 240 else (240f * uprightAspect).roundToInt().coerceIn(144, 240)
+        val bh = if (uprightAspect >= 1f) (240f / uprightAspect).roundToInt().coerceIn(144, 240) else 240
+        var bmp = poseBitmap
+        if (bmp == null || bmp.width != bw || bmp.height != bh) {
+            bmp?.recycle()
+            bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+            poseBitmap = bmp
+            posePixels = IntArray(bw * bh)
+        }
+        val pxBuf = posePixels!!
+        for (py in 0 until bh) {
+            val vNorm = (py + 0.5f) / bh
+            val rowOff = py * bw
+            for (px in 0 until bw) {
+                val uNorm = (px + 0.5f) / bw
+                val (rx, ry) = UprightFrameMapper.uprightToRawNorm(uNorm, vNorm, rot, mirrorHorizontal = mirror)
+                val sx = min(w - 1, max(0, (rx * (w - 1)).toInt()))
+                val sy = min(h - 1, max(0, (ry * (h - 1)).toInt()))
+                val yVal = yBuf.get(sy * yRowStride + sx * yPixStride).toInt() and 0xFF
+                val uvx = sx shr 1
+                val uvy = sy shr 1
+                val uVal = uBuf.get(uvy * uRowStride + uvx * uPixStride).toInt() and 0xFF
+                val vVal = vBuf.get(uvy * vRowStride + uvx * vPixStride).toInt() and 0xFF
+                UprightFrameMapper.yuvToRgb(yVal, uVal, vVal, rgbScratch)
+                val r = rgbScratch[0].toInt().coerceIn(0, 255)
+                val g = rgbScratch[1].toInt().coerceIn(0, 255)
+                val b = rgbScratch[2].toInt().coerceIn(0, 255)
+                pxBuf[rowOff + px] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        bmp.setPixels(pxBuf, 0, bw, 0, 0, bw, bh)
+        return bmp
+    }
+
     private fun extractFacePatchRgb32(
         roi: NormalizedRect,
         w: Int,
@@ -469,14 +651,22 @@ class CameraVitalsAnalyzer(
         mirror: Boolean,
         yBuf: ByteBuffer, yRowStride: Int, yPixStride: Int,
         uBuf: ByteBuffer, uRowStride: Int, uPixStride: Int,
-        vBuf: ByteBuffer, vRowStride: Int, vPixStride: Int
+        vBuf: ByteBuffer, vRowStride: Int, vPixStride: Int,
+        rollDeg: Float = 0f
     ): FloatArray {
         val sz = FaceProfileMatcher.PATCH_SIZE
+        val cx = roi.x + roi.w * 0.5f
+        val cy = roi.y + roi.h * 0.5f
+        val rollRad = rollDeg.toDouble() * (PI / 180.0)
+        val c = cos(rollRad).toFloat()
+        val s = sin(rollRad).toFloat()
         var idx = 0
         for (py in 0 until sz) {
-            val vNorm = (roi.y + roi.h * (py + 0.5f) / sz).coerceIn(0f, 1f)
+            val dy = roi.h * ((py + 0.5f) / sz - 0.5f)
             for (px in 0 until sz) {
-                val uNorm = (roi.x + roi.w * (px + 0.5f) / sz).coerceIn(0f, 1f)
+                val dx = roi.w * ((px + 0.5f) / sz - 0.5f)
+                val uNorm = (cx + dx * c - dy * s).coerceIn(0f, 1f)
+                val vNorm = (cy + dx * s + dy * c).coerceIn(0f, 1f)
                 val (rx, ry) = UprightFrameMapper.uprightToRawNorm(uNorm, vNorm, rot, mirrorHorizontal = mirror)
                 val sx = min(w - 1, max(0, (rx * (w - 1)).toInt()))
                 val sy = min(h - 1, max(0, (ry * (h - 1)).toInt()))

@@ -34,6 +34,19 @@ if (typeof Math.log10 === 'undefined') {
     return Math.log(x) * Math.LOG10E;
   };
 }
+if (typeof Math.hypot === 'undefined') {
+  Math.hypot = function () {
+    var y = 0;
+    var length = arguments.length;
+    for (var i = 0; i < length; i++) {
+      if (arguments[i] === Infinity || arguments[i] === -Infinity) {
+        return Infinity;
+      }
+      y += arguments[i] * arguments[i];
+    }
+    return Math.sqrt(y);
+  };
+}
 //endregion
 //region block: imports
 var imul_0 = Math.imul;
@@ -2270,6 +2283,7 @@ export {
   ArrayList_init_$Create$_0 as ArrayList_init_$Create$2byt5m5yn22yy,
   ArrayList_init_$Create$ as ArrayList_init_$Create$37gc04va6yfo2,
   StringBuilder_init_$Create$ as StringBuilder_init_$Create$3pdhqn0ol6juo,
+  IllegalArgumentException_init_$Create$_0 as IllegalArgumentException_init_$Create$i4126l9nkbuo,
   _Char___init__impl__6a9atx as _Char___init__impl__6a9atx2gndcvjvc5pke,
   Char__toInt_impl_vasixd as Char__toInt_impl_vasixdnyockrdnmht5,
   arrayCopy as arrayCopytctsywo3h7gj,

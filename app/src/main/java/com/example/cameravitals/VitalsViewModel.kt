@@ -8,6 +8,8 @@ import com.example.cameravitals.camera.AnalyzedFramePayload
 import com.example.cameravitals.camera.NormalizedRect
 import com.example.cameravitals.core.DualVitalsSnapshot
 import com.example.cameravitals.core.FaceProfileMatcher
+import com.example.cameravitals.core.HeadPose
+import com.example.cameravitals.core.HeadPoseMath
 import com.example.cameravitals.core.MeasurementMode
 import com.example.cameravitals.core.ThermalFaceTracker
 import com.example.cameravitals.core.TrackedBox
@@ -50,8 +52,12 @@ data class SavedReading(
 data class VitalsUiState(
     val mode: MeasurementMode = MeasurementMode.DUAL_WEBCAM_RPPG_RR,
     val immersiveHeroCard: Boolean = true,
+    val fullScreenCapture: Boolean = true,
+    val cameraUprightAspect: Float = 0.75f,
+    val headPose: HeadPose? = null,
+    val poseMotionGated: Boolean = false,
     val isMeasuring: Boolean = false,
-    val continuous: Boolean = false,
+    val continuous: Boolean = true,
     val autoTrackEnabled: Boolean = true,
     val ispFaceDetected: Boolean = false,
     val useFrontCamera: Boolean = true,
@@ -92,6 +98,8 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
     private val thermalTracker = ThermalFaceTracker()
     private val tracePoints = ArrayList<TracePoint>(1200)
     private var savedThisRun = false
+    private var nextContinuousLogSec = 30.0
+    private var userManuallyStopped = false
     private var initializedDefaultMode = false
 
     private var uprightTempBuf = FloatArray(Xtherm.PIXELS)
@@ -107,6 +115,10 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
 
     private var prevTorsoCyNorm: Double? = null
     private var prevTorsoTrackTsMs: Double? = null
+    private var prevHeadPose: HeadPose? = null
+    private var prevHeadPoseTsMs: Double? = null
+    private var prevRawPoseRef: HeadPose? = null
+    private var activeTrackedPose: HeadPose? = null
     private var matchStreakId: String? = null
     private var matchStreakCount: Int = 0
 
@@ -156,15 +168,13 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         if (initializedDefaultMode && explicitModeId == null) return
         initializedDefaultMode = true
 
-        val initialMode = when {
-            explicitModeId != null -> MeasurementMode.fromId(explicitModeId)
-            isTabletLayout || !hasBackFlash -> MeasurementMode.DUAL_WEBCAM_RPPG_RR
-            else -> MeasurementMode.FINGER_PPG
-        }
+        val initialMode = explicitModeId?.let { MeasurementMode.fromId(it) }
+            ?: MeasurementMode.DUAL_WEBCAM_RPPG_RR
         coordinator.setMode(initialMode)
         _uiState.update {
             it.copy(
                 mode = initialMode,
+                fullScreenCapture = !isTabletLayout,
                 hasBackFlash = hasBackFlash,
                 useFrontCamera = initialMode != MeasurementMode.FINGER_PPG,
                 torchEnabled = initialMode == MeasurementMode.FINGER_PPG && hasBackFlash,
@@ -175,8 +185,10 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
 
     fun selectMode(mode: MeasurementMode) {
         coordinator.setMode(mode)
-        tracePoints.clear()
+        synchronized(tracePoints) { tracePoints.clear() }
         savedThisRun = false
+        nextContinuousLogSec = 30.0
+        userManuallyStopped = false
         _uiState.update {
             val nextFront = when (mode) {
                 MeasurementMode.FINGER_PPG -> false
@@ -195,11 +207,16 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         if (mode == MeasurementMode.THERMAL_ONLY && !_uiState.value.thermalSnapshot.isStreaming) {
             thermalManager.startStreaming()
         }
+        startMeasurementInternal()
     }
 
     fun setCameraFacing(useFront: Boolean) {
         prevTorsoCyNorm = null
         prevTorsoTrackTsMs = null
+        prevHeadPose = null
+        prevHeadPoseTsMs = null
+        prevRawPoseRef = null
+        activeTrackedPose = null
         latestIspFaceRect = null
         latestIspFaceWallMs = 0L
         _uiState.update {
@@ -207,7 +224,9 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
             it.copy(
                 useFrontCamera = useFront,
                 torchEnabled = if (useFront) false else it.torchEnabled,
-                ispFaceDetected = false
+                ispFaceDetected = false,
+                headPose = null,
+                poseMotionGated = false
             )
         }
     }
@@ -226,6 +245,20 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleHeroCardStyle() {
         _uiState.update { it.copy(immersiveHeroCard = !it.immersiveHeroCard) }
+    }
+
+    fun setFullScreenCapture(enabled: Boolean) {
+        _uiState.update { it.copy(fullScreenCapture = enabled) }
+    }
+
+    fun toggleFullScreenCapture() {
+        _uiState.update { it.copy(fullScreenCapture = !it.fullScreenCapture) }
+    }
+
+    fun autoStartIfNeeded() {
+        val st = _uiState.value
+        if (st.isMeasuring || userManuallyStopped) return
+        startMeasurementInternal()
     }
 
     fun setAutoTrack(enabled: Boolean) {
@@ -345,51 +378,90 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun startOrStopMeasurement() {
-        val currentlyRunning = _uiState.value.isMeasuring
-        if (currentlyRunning) {
-            val snap = _uiState.value.snapshot
-            if (snap != null && snap.elapsedSec >= 8.0 && !savedThisRun) {
-                savedThisRun = true
-                persistSessionRecord(snap)
-            }
-            val savedDir = if (thermalRecorder.isRecording()) thermalRecorder.stopSession() else null
-            if (savedDir != null) lastThermalSessionDirPath = savedDir.absolutePath
-            _uiState.update {
-                it.copy(
-                    isMeasuring = false,
-                    torchEnabled = false,
-                    thermalRecording = thermalRecorder.getStats(),
-                    lastExportMessage = savedDir?.let { d -> "Thermal raw saved: ${d.parentFile?.name}/${d.name}/" } ?: it.lastExportMessage,
-                    statusText = "Measurement paused."
-                )
-            }
+        if (_uiState.value.isMeasuring) {
+            userManuallyStopped = true
+            pauseMeasurementInternal()
         } else {
-            coordinator.reset()
-            synchronized(tracePoints) { tracePoints.clear() }
-            savedThisRun = false
-            prevTorsoCyNorm = null
-            prevTorsoTrackTsMs = null
-            thermalResetRequested.set(true)
-            lastThermalSessionDirPath = if (thermalRecorder.isRecording()) {
-                thermalRecorder.getStats().sessionDirPath.takeIf { it.isNotBlank() }
-            } else null
-            _uiState.update {
-                val useTorch = it.mode == MeasurementMode.FINGER_PPG && !it.useFrontCamera && it.hasBackFlash
-                it.copy(
-                    isMeasuring = true,
-                    torchEnabled = useTorch,
-                    snapshot = null,
-                    lastExportMessage = null,
-                    statusText = activePromptForMode(it.mode)
-                )
-            }
+            userManuallyStopped = false
+            startMeasurementInternal()
+        }
+    }
+
+    private fun pauseMeasurementInternal() {
+        val snap = _uiState.value.snapshot
+        if (snap != null && snap.elapsedSec >= 8.0 && !savedThisRun) {
+            savedThisRun = true
+            persistSessionRecord(snap)
+        }
+        val savedDir = if (thermalRecorder.isRecording()) thermalRecorder.stopSession() else null
+        if (savedDir != null) lastThermalSessionDirPath = savedDir.absolutePath
+        prevHeadPose = null
+        prevHeadPoseTsMs = null
+        prevRawPoseRef = null
+        activeTrackedPose = null
+        _uiState.update {
+            it.copy(
+                isMeasuring = false,
+                torchEnabled = false,
+                headPose = null,
+                poseMotionGated = false,
+                thermalRecording = thermalRecorder.getStats(),
+                lastExportMessage = savedDir?.let { d -> "Thermal raw saved: ${d.parentFile?.name}/${d.name}/" } ?: it.lastExportMessage,
+                statusText = "Measurement paused."
+            )
+        }
+    }
+
+    private fun startMeasurementInternal() {
+        coordinator.reset()
+        synchronized(tracePoints) { tracePoints.clear() }
+        savedThisRun = false
+        nextContinuousLogSec = 30.0
+        prevTorsoCyNorm = null
+        prevTorsoTrackTsMs = null
+        prevHeadPose = null
+        prevHeadPoseTsMs = null
+        prevRawPoseRef = null
+        activeTrackedPose = null
+        thermalResetRequested.set(true)
+        lastThermalSessionDirPath = if (thermalRecorder.isRecording()) {
+            thermalRecorder.getStats().sessionDirPath.takeIf { it.isNotBlank() }
+        } else null
+        _uiState.update {
+            val useTorch = it.mode == MeasurementMode.FINGER_PPG && !it.useFrontCamera && it.hasBackFlash
+            it.copy(
+                isMeasuring = true,
+                torchEnabled = useTorch,
+                snapshot = null,
+                headPose = null,
+                poseMotionGated = false,
+                lastExportMessage = null,
+                statusText = activePromptForMode(it.mode)
+            )
         }
     }
 
     fun onFrameAnalyzed(payload: AnalyzedFramePayload) {
         val state = _uiState.value
+        if (abs(payload.uprightAspect - state.cameraUprightAspect) > 0.01f) {
+            _uiState.update { it.copy(cameraUprightAspect = payload.uprightAspect) }
+        }
         if (payload.mode != state.mode) return
         if (state.mode == MeasurementMode.THERMAL_ONLY) return
+
+        val rawPose = payload.headPose
+        if (rawPose !== prevRawPoseRef) {
+            prevRawPoseRef = rawPose
+            activeTrackedPose = if (rawPose != null) {
+                val tracked = HeadPoseMath.withAngularMotion(prevHeadPose, prevHeadPoseTsMs, rawPose, payload.timestampMs)
+                prevHeadPose = tracked
+                prevHeadPoseTsMs = payload.timestampMs
+                tracked
+            } else {
+                null
+            }
+        }
+        val currentPose = activeTrackedPose
 
         // Update Auto-Track Face -> Chest geometry during both preview and live capture
         if ((payload.mode == MeasurementMode.DUAL_WEBCAM_RPPG_RR || payload.mode == MeasurementMode.RESPIRATORY_ONLY) &&
@@ -409,19 +481,36 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
                     w = prevFace.w + alpha * (targetFw - prevFace.w),
                     h = prevFace.h + alpha * (targetFh - prevFace.h)
                 )
-                val tw = (2.5f * nextFace.w).coerceIn(0.40f, 0.88f)
-                val th = (1.4f * nextFace.h).coerceIn(0.30f, 0.58f)
-                val tx = (nextFace.x + nextFace.w * 0.5f - tw * 0.5f).coerceIn(0.04f, 0.96f - tw)
-                val ty = maxOf(nextFace.y + nextFace.h * 0.92f, nextFace.y + nextFace.h + 0.03f)
-                    .coerceAtMost(0.97f - th)
+                val boxes = HeadPoseMath.computeAdaptiveBoxes(
+                    faceBox = TrackedBox(nextFace.x, nextFace.y, nextFace.w, nextFace.h),
+                    chinX = payload.chinNormX,
+                    chinY = payload.chinNormY,
+                    pose = currentPose
+                )
                 val ispActive = recentIspFaceOrNull() != null
                 _uiState.update {
                     it.copy(
                         faceRoi = nextFace,
-                        torsoRoi = NormalizedRect(tx, ty, tw, th),
-                        ispFaceDetected = ispActive
+                        torsoRoi = NormalizedRect(boxes.torsoBox.x, boxes.torsoBox.y, boxes.torsoBox.w, boxes.torsoBox.h),
+                        ispFaceDetected = ispActive,
+                        headPose = currentPose,
+                        poseMotionGated = currentPose?.motionGated == true
                     )
                 }
+            } else if (currentPose != state.headPose) {
+                _uiState.update {
+                    it.copy(
+                        headPose = currentPose,
+                        poseMotionGated = currentPose?.motionGated == true
+                    )
+                }
+            }
+        } else if (currentPose != state.headPose) {
+            _uiState.update {
+                it.copy(
+                    headPose = currentPose,
+                    poseMotionGated = currentPose?.motionGated == true
+                )
             }
         }
 
@@ -430,7 +519,7 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
             if (!state.hasLiveFacePatch) {
                 _uiState.update { it.copy(hasLiveFacePatch = true) }
             }
-            if (!state.profileLocked && state.profiles.size > 1) {
+            if (!state.profileLocked && state.profiles.size > 1 && !HeadPoseMath.shouldFreezeProfileMatch(currentPose)) {
                 attemptAutoMatchProfile(patch, state.profiles, state.activeProfile)
             }
         }
@@ -459,14 +548,14 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
                 val usedTorso = payload.usedTorsoRoi ?: _uiState.value.torsoRoi
                 val torsoCy = usedTorso.y + usedTorso.h * 0.5
                 var boxDyPatchPx = 0.0
-                var motionGated = false
+                var motionGated = currentPose?.motionGated == true
                 val prevCy = prevTorsoCyNorm
                 val prevTs = prevTorsoTrackTsMs
                 if (prevCy != null && prevTs != null && payload.timestampMs > prevTs + 1.0) {
                     val dCy = torsoCy - prevCy
                     boxDyPatchPx = (dCy / usedTorso.h.coerceAtLeast(0.05f)) * VitalsConstants.DEFAULT_TORSO_HEIGHT
                     val dtSec = (payload.timestampMs - prevTs) / 1000.0
-                    motionGated = abs(dCy) / dtSec > 0.09
+                    motionGated = motionGated || (abs(dCy) / dtSec > 0.09)
                 }
                 prevTorsoCyNorm = torsoCy
                 prevTorsoTrackTsMs = payload.timestampMs
@@ -547,13 +636,14 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
 
         if (state.isMeasuring) {
             val t0 = System.nanoTime()
+            val combinedMotionGated = motionGated || state.poseMotionGated
             coordinator.pushThermalSample(
                 timestampMs = frame.timestampMs.toDouble(),
                 roiMeanTempC = roiMeanC,
                 refMeanTempC = refMeanC,
                 minTempC = frame.minTempC.toDouble(),
                 maxTempC = frame.maxTempC.toDouble(),
-                motionGated = motionGated
+                motionGated = combinedMotionGated
             )
             val thermalComputeMs = (System.nanoTime() - t0) / 1_000_000.0
             if (state.mode == MeasurementMode.THERMAL_ONLY) {
@@ -578,7 +668,10 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
                 rgbBreathCount = snap?.respRate?.breathCount ?: 0,
                 thermalBreathCount = snap?.thermalRespRate?.breathCount ?: 0,
                 thermalFaceBox = lastThermalFaceNorm,
-                rgbFaceBox = if (latestState.mode == MeasurementMode.THERMAL_ONLY) null else latestState.faceRoi
+                rgbFaceBox = if (latestState.mode == MeasurementMode.THERMAL_ONLY) null else latestState.faceRoi,
+                headYawDeg = latestState.headPose?.yawDeg,
+                headPitchDeg = latestState.headPose?.pitchDeg,
+                headRollDeg = latestState.headPose?.rollDeg
             )
             _uiState.update { it.copy(thermalRecording = thermalRecorder.getStats()) }
         }
@@ -609,8 +702,17 @@ class VitalsViewModel(application: Application) : AndroidViewModel(application) 
         var nextHistory = state.history
         var nextStatus = activePromptForMode(state.mode)
 
-        if (snap.progress >= 1.0 && !savedThisRun) {
+        val shouldLogNow = if (state.continuous) {
+            snap.elapsedSec >= nextContinuousLogSec
+        } else {
+            snap.progress >= 1.0 && !savedThisRun
+        }
+
+        if (shouldLogNow) {
             savedThisRun = true
+            if (state.continuous) {
+                nextContinuousLogSec = snap.elapsedSec + 30.0
+            }
             val reading = SavedReading(
                 id = System.currentTimeMillis(),
                 mode = snap.mode,

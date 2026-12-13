@@ -15,6 +15,7 @@ import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,9 +44,11 @@ class MainActivity : ComponentActivity() {
             viewModel.thermalManager.scanAndConnect()
         }
 
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         @Suppress("DEPRECATION")
-        window.statusBarColor = android.graphics.Color.parseColor("#F3F5F9")
-        WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = true
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
 
         setContent {
             var hasCameraPerm by remember {
@@ -67,6 +70,12 @@ class MainActivity : ComponentActivity() {
             }
 
             val uiState by viewModel.uiState.collectAsState()
+            SideEffect {
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                val showLightBars = !uiState.fullScreenCapture || !hasCameraPerm
+                controller.isAppearanceLightStatusBars = showLightBars
+                controller.isAppearanceLightNavigationBars = showLightBars
+            }
             MaterialTheme(
                 colorScheme = lightColorScheme(
                     primary = Color(0xFF4A372B),

@@ -288,9 +288,15 @@ def main():
         sw_text = cdp.eval_js("document.getElementById('swBadge').textContent")
         print(f"   SW status: {sw_text}")
 
-        # Start Dual Webcam Measurement
-        cdp.eval_js("document.getElementById('startStopBtn').click()")
-        print("4. Started live Dual Webcam HR+RR measurement on synthetic .y4m stream...")
+        # Verify auto-start launched capture automatically on worker ready
+        auto_state = None
+        for _ in range(25):
+            auto_state = cdp.eval_js("window.__VITALS_DEBUG__.getState()")
+            if auto_state and auto_state.get("isMeasuring"):
+                break
+            time.sleep(0.2)
+        assert auto_state and auto_state.get("isMeasuring"), f"Expected auto-start isMeasuring=True on ready, got {auto_state}"
+        print("4. Auto-started Dual Webcam HR+RR measurement automatically on launch (no manual click needed)!")
 
         # Poll for ~14 seconds until elapsed >= 12s and valid HR + RR converge
         state = None
@@ -342,7 +348,26 @@ def main():
         restored_style = cdp.eval_js("document.body.dataset.heroStyle")
         assert restored_style == "overlay", f"Expected restored heroStyle='overlay', got {restored_style}"
 
-        # Capture screenshots at Desktop (1280x800), Tablet (1024x768), and Phone (390x844) while active
+        # Verify Option A Full-Screen Capture Mode + Overlaid KPIs & Sparkline on Mobile Portrait
+        cdp.call("Emulation.setDeviceMetricsOverride", {"width": 390, "height": 844, "deviceScaleFactor": 1, "mobile": True})
+        cdp.eval_js("document.getElementById('fullScreenBtn').click()")
+        time.sleep(0.5)
+        fs_state = cdp.eval_js("window.__VITALS_DEBUG__.getState()")
+        assert fs_state.get("fullScreenCapture"), f"Expected fullScreenCapture=True, got {fs_state}"
+        overlay_hr = cdp.eval_js("document.getElementById('overlayHrVal').textContent")
+        overlay_rr = cdp.eval_js("document.getElementById('overlayRrVal').textContent")
+        assert overlay_hr not in (None, "", "--"), f"Expected live overlaid HR value, got {overlay_hr}"
+        assert overlay_rr not in (None, "", "--"), f"Expected live overlaid RR value, got {overlay_rr}"
+        shot_fs = cdp.call("Page.captureScreenshot", {"format": "png"})
+        out_fs = OUT_DIR / "pwa_fullscreen_verify.png"
+        out_fs.write_bytes(base64.b64decode(shot_fs["data"]))
+        print(f"5. Saved Option A Full-Screen overlay screenshot: {out_fs} (390x844, HR={overlay_hr}, RR={overlay_rr})")
+        cdp.eval_js("document.getElementById('exitFullScreenBtn').click()")
+        time.sleep(0.35)
+        fs_exit_state = cdp.eval_js("window.__VITALS_DEBUG__.getState()")
+        assert not fs_exit_state.get("fullScreenCapture"), f"Expected fullScreenCapture=False after exit, got {fs_exit_state}"
+
+        # Capture dashboard screenshots at Desktop (1280x800), Tablet (1024x768), and Phone (390x844) while active
         for name, w, h, mobile in [
             ("pwa_desktop_verify.png", 1280, 800, False),
             ("pwa_tablet_verify.png", 1024, 768, False),

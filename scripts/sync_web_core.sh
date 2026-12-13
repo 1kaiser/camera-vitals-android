@@ -29,12 +29,20 @@ grep -q "extractFaceDescriptorCsv" "$WASM_DST/vitals-core-wasm.mjs" || {
   echo "ERROR: extractFaceDescriptorCsv missing from vitals-core-wasm.mjs!"
   exit 1
 }
+grep -q "evalHeadPoseFromMatrixJson" "$WASM_DST/vitals-core-wasm.mjs" || {
+  echo "ERROR: evalHeadPoseFromMatrixJson missing from vitals-core-wasm.mjs!"
+  exit 1
+}
 grep -q "pushThermalTempSample" "$JS_DST/vitals-core-js.mjs" || {
   echo "ERROR: pushThermalTempSample missing from vitals-core-js.mjs!"
   exit 1
 }
 grep -q "extractFaceDescriptorCsv" "$JS_DST/vitals-core-js.mjs" || {
   echo "ERROR: extractFaceDescriptorCsv missing from vitals-core-js.mjs!"
+  exit 1
+}
+grep -q "evalHeadPoseFromMatrixJson" "$JS_DST/vitals-core-js.mjs" || {
+  echo "ERROR: evalHeadPoseFromMatrixJson missing from vitals-core-js.mjs!"
   exit 1
 }
 

@@ -21,6 +21,7 @@ Zero-dependency Kotlin Multiplatform module compiling identically to **JVM** (`:
 | [ThermalRespRateEngine.kt](src/commonMain/kotlin/com/example/cameravitals/core/ThermalRespRateEngine.kt) | Differential nostril-vs-reference temperature RR (`T_roi - T_ref`), NUC shutter step detector (`|ΔT| > 1.5 °C`), motion-gated hold, `0.10-1.00 Hz` bandpass FFT + zero-crossing fallback, flat-noise gating, + `BreathCounter` |
 | [ThermalFaceTracker.kt](src/commonMain/kotlin/com/example/cameravitals/core/ThermalFaceTracker.kt) | Pure-Kotlin zero-ML two-stage thermal head/nostril/cheek/chest tracker (`orientTempGrid`, 2x warm-skin + neck-constriction coarse lock, `64x64` DoG FFT phase correlation, `> 18 px/s` velocity gate, cool-room `P20` ref) |
 | [FaceProfileMatcher.kt](src/commonMain/kotlin/com/example/cameravitals/core/FaceProfileMatcher.kt) | Pure-Kotlin `96`-D illumination-invariant `YCbCr + |Gx|,|Gy|` face descriptor extractor (`32x32` RGB patch) and L2 cosine profile matcher |
+| [HeadPoseMath.kt](src/commonMain/kotlin/com/example/cameravitals/core/HeadPoseMath.kt) | 4x4 transformation matrix & landmark 3D head pose solver (`Yaw`/`Pitch`/`Roll`), angular velocity motion gate (`>50°/s`), active camera-facing cheek ROI selection (`|yaw|>12°`), roll/chin-compensated chest sternum placement, and steep-pose profile freeze (`|yaw|>26°` or `|pitch|>22°`) |
 | [VitalsSessionCoordinator.kt](src/commonMain/kotlin/com/example/cameravitals/core/VitalsSessionCoordinator.kt) | Mode routing (including `THERMAL_ONLY`, `boxDyPatchPx`, `motionGated`, and simultaneous RGB + Thermal RR agreement `Δ`), cached snapshots, and JSON serializer |
 
 ## Web Export Bridge (`src/webMain/kotlin/com/example/cameravitals/core/JsVitalsBridge.kt`)
@@ -32,10 +33,11 @@ Exposes top-level `@JsExport` primitives across both `wasmJs` and `js(IR)`:
 - `pushTorsoLumaLatin1(timestampMs, lumaCodeUnits)` & `pushTorsoLumaLatin1WithShift(timestampMs, lumaCodeUnits, boxDyPatchPx, motionGated)`
 - `pushThermalTempSample(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC)` & `pushThermalTempSampleGated(..., motionGated)`
 - `extractFaceDescriptorCsv(rgbLatin1)` & `matchFaceDescriptorJson(queryCsv, profilesPipeCsv, minScore, minMargin)`
+- `evalHeadPoseFromMatrixJson(matrixCsv, mirrorHorizontal)`
 - `getVitalsSnapshotJson(forceRecompute)`
 
 ## Tests
 ```bash
 ./gradlew --max-workers=3 :vitals-core:jvmTest :vitals-core:wasmJsNodeTest :vitals-core:jsNodeTest
 ```
-All 9 synthetic tests in [VitalsCoreTest.kt](src/commonTest/kotlin/com/example/cameravitals/core/VitalsCoreTest.kt) (jittery-FPS Finger PPG, drifting-light Facial rPPG, `80x96` Torso RR + breath counter, Thermal RR w/ NUC jump + breath counter, static/uncovered gating, moving-head `ThermalFaceTracker`, and `FaceProfileMatcher` illumination invariance) pass identically on JVM, WasmJS, and JS.
+All 10 synthetic tests in [VitalsCoreTest.kt](src/commonTest/kotlin/com/example/cameravitals/core/VitalsCoreTest.kt) (jittery-FPS Finger PPG, drifting-light Facial rPPG, `80x96` Torso RR + breath counter, Thermal RR w/ NUC jump + breath counter, static/uncovered gating, moving-head `ThermalFaceTracker`, `FaceProfileMatcher` illumination invariance, and `HeadPoseMath` 3D matrix/landmark decomposition + cheek/roll/omega gating) pass identically on JVM, WasmJS, and JS.

@@ -32,19 +32,28 @@ fun VitalsWaveformCanvas(
     rrWave: FloatArray,
     thermalWave: FloatArray = FloatArray(0),
     modifier: Modifier = Modifier,
-    height: Dp = 128.dp
+    height: Dp = 128.dp,
+    darkTranslucent: Boolean = false
 ) {
+    val bgColor = if (darkTranslucent) Color(0x5C100D0B) else ChartBg
+    val borderColor = if (darkTranslucent) Color(0x28FFFFFF) else ChartBorder
+    val gridColor = if (darkTranslucent) Color(0x28FFFFFF) else GridLine
+    val cornerRadius = if (darkTranslucent) 12.dp else 18.dp
+    val hrColor = if (darkTranslucent) Color(0xFFFDA4AF) else HrRose
+    val rrColor = if (darkTranslucent) Color(0xFF6EE7B7) else RrEmerald
+    val thColor = if (darkTranslucent) Color(0xFFFCD34D) else ThermalAmber
+
     Canvas(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
-            .clip(RoundedCornerShape(18.dp))
-            .background(ChartBg)
-            .border(1.dp, ChartBorder, RoundedCornerShape(18.dp))
+            .clip(RoundedCornerShape(cornerRadius))
+            .background(bgColor)
+            .border(1.dp, borderColor, RoundedCornerShape(cornerRadius))
     ) {
         val w = size.width
         val h = size.height
-        drawLine(GridLine, Offset(0f, h * 0.5f), Offset(w, h * 0.5f), strokeWidth = 1f)
+        drawLine(gridColor, Offset(0f, h * 0.5f), Offset(w, h * 0.5f), strokeWidth = 1f)
 
         fun drawSignal(arr: FloatArray, color: Color, yCenter: Float, ampScale: Float) {
             if (arr.size < 2) return
@@ -64,9 +73,9 @@ fun VitalsWaveformCanvas(
         }
 
         val active = buildList {
-            if (hrWave.size > 1) add(hrWave to HrRose)
-            if (rrWave.size > 1) add(rrWave to RrEmerald)
-            if (thermalWave.size > 1) add(thermalWave to ThermalAmber)
+            if (hrWave.size > 1) add(hrWave to hrColor)
+            if (rrWave.size > 1) add(rrWave to rrColor)
+            if (thermalWave.size > 1) add(thermalWave to thColor)
         }
 
         when (active.size) {

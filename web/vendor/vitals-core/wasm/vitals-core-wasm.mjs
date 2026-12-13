@@ -84,6 +84,7 @@ export const {
     pushThermalTempSampleGated,
     extractFaceDescriptorCsv,
     matchFaceDescriptorJson,
+    evalHeadPoseFromMatrixJson,
     getVitalsSnapshotJson,
     memory
 } = exports

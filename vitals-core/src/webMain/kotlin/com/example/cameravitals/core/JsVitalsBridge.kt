@@ -131,6 +131,21 @@ fun matchFaceDescriptorJson(queryCsv: String, candidatesPipeDelimited: String): 
 }
 
 @JsExport
+fun evalHeadPoseFromMatrixJson(matrixCsv: String, mirrorHorizontal: Boolean): String {
+    val parts = matrixCsv.split(',')
+    if (parts.size < 16) return "null"
+    val floats = FloatArray(16)
+    for (i in 0 until 16) {
+        val parsed = parts[i].trim().toDoubleOrNull() ?: return "null"
+        floats[i] = parsed.toFloat()
+    }
+    val pose = HeadPoseMath.fromMatrix4x4(floats, mirrorHorizontal = mirrorHorizontal)
+    return "{\"yawDeg\":${pose.yawDeg},\"pitchDeg\":${pose.pitchDeg},\"rollDeg\":${pose.rollDeg}," +
+        "\"activeCheek\":\"${pose.activeCheek}\",\"motionGated\":${pose.motionGated}," +
+        "\"freezeProfile\":${HeadPoseMath.shouldFreezeProfileMatch(pose)}}"
+}
+
+@JsExport
 fun getVitalsSnapshotJson(forceRecompute: Boolean): String {
     return activeWebSession.snapshotJson(forceRecompute)
 }

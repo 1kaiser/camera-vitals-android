@@ -352,16 +352,44 @@ export class WebcamController {
   }
 
   _syncOverlaySize() {
+    const rect = this.overlay.getBoundingClientRect();
+    const cssW = Math.round(rect.width || 0);
+    const cssH = Math.round(rect.height || 0);
     const w = this.video.videoWidth || 640;
     const h = this.video.videoHeight || 480;
-    if (this.overlay.width !== w || this.overlay.height !== h) {
-      this.overlay.width = w;
-      this.overlay.height = h;
-    }
+    const isFull = typeof document !== 'undefined' && document.body.classList.contains('fullscreen-capture');
     const parent = this.overlay.parentElement;
     if (parent) {
-      parent.style.aspectRatio = `${w} / ${h}`;
+      parent.style.aspectRatio = isFull ? '' : `${w} / ${h}`;
     }
+    const targetW = cssW > 16 ? cssW : w;
+    const targetH = cssH > 16 ? cssH : h;
+    if (this.overlay.width !== targetW || this.overlay.height !== targetH) {
+      this.overlay.width = targetW;
+      this.overlay.height = targetH;
+    }
+  }
+
+  _getCoverTransform(viewW, viewH) {
+    const vw = this.video.videoWidth || 640;
+    const vh = this.video.videoHeight || 480;
+    const videoAspect = vw / Math.max(1, vh);
+    const viewAspect = viewW / Math.max(1, viewH);
+    let dispW;
+    let dispH;
+    if (videoAspect > viewAspect) {
+      dispH = viewH;
+      dispW = viewH * videoAspect;
+    } else {
+      dispW = viewW;
+      dispH = viewW / Math.max(0.01, videoAspect);
+    }
+    return {
+      dispW,
+      dispH,
+      cropX: (dispW - viewW) * 0.5,
+      cropY: (dispH - viewH) * 0.5,
+    };
   }
 
   _maybeRunDetector(vw, vh) {
@@ -608,6 +636,7 @@ export class WebcamController {
   }
 
   drawOverlay(snapshot) {
+    this._syncOverlaySize();
     const ctx = this.overlayCtx;
     const w = this.overlay.width;
     const h = this.overlay.height;
@@ -625,7 +654,7 @@ export class WebcamController {
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.fillStyle = 'rgba(11, 18, 32, 0.75)';
-      ctx.fillRect(14, 14, 290, 32);
+      ctx.fillRect(14, 14, Math.min(290, Math.max(180, w - 28)), 32);
       ctx.fillStyle = '#f8fafc';
       ctx.font = '600 13px system-ui, sans-serif';
       const roiLabel = ['Full', 'Left', 'Right', 'Top', 'Bottom'][selRoi] || 'Auto';
@@ -634,9 +663,15 @@ export class WebcamController {
     }
 
     const useMirror = this.mirror && this.mode !== 'finger_ppg';
+    const cover = this._getCoverTransform(w, h);
     const toDisplayRect = (roi) => {
       const rx = useMirror ? (1 - roi.x - roi.w) : roi.x;
-      return { x: rx * w, y: roi.y * h, w: roi.w * w, h: roi.h * h };
+      return {
+        x: rx * cover.dispW - cover.cropX,
+        y: roi.y * cover.dispH - cover.cropY,
+        w: roi.w * cover.dispW,
+        h: roi.h * cover.dispH,
+      };
     };
 
     if (this.mode === 'thermal_only') {
@@ -644,11 +679,12 @@ export class WebcamController {
       ctx.strokeStyle = '#fbbf24';
       ctx.lineWidth = 2.5;
       ctx.strokeRect(nr.x, nr.y, nr.w, nr.h);
+      const lx = Math.max(8, Math.min(w - 170, nr.x));
       ctx.fillStyle = 'rgba(11, 18, 32, 0.78)';
-      ctx.fillRect(nr.x, Math.max(2, nr.y - 22), 165, 20);
+      ctx.fillRect(lx, Math.max(2, nr.y - 22), 165, 20);
       ctx.fillStyle = '#fbbf24';
       ctx.font = '600 12px system-ui, sans-serif';
-      ctx.fillText(this.autoTrackEnabled && !this.roiLocked ? 'Thermal Nostril (Track)' : 'Thermal Nostril ROI', nr.x + 6, Math.max(16, nr.y - 8));
+      ctx.fillText(this.autoTrackEnabled && !this.roiLocked ? 'Thermal Nostril (Track)' : 'Thermal Nostril ROI', lx + 6, Math.max(16, nr.y - 8));
       return;
     }
 
@@ -657,11 +693,12 @@ export class WebcamController {
       ctx.strokeStyle = '#38bdf8';
       ctx.lineWidth = 2.5;
       ctx.strokeRect(fr.x, fr.y, fr.w, fr.h);
+      const fx = Math.max(8, Math.min(w - 138, fr.x));
       ctx.fillStyle = 'rgba(11, 18, 32, 0.78)';
-      ctx.fillRect(fr.x, Math.max(2, fr.y - 22), 132, 20);
+      ctx.fillRect(fx, Math.max(2, fr.y - 22), 132, 20);
       ctx.fillStyle = '#38bdf8';
       ctx.font = '600 12px system-ui, sans-serif';
-      ctx.fillText(this.autoTrackEnabled && !this.roiLocked ? 'Face (Auto-Track)' : 'Face rPPG ROI', fr.x + 6, Math.max(16, fr.y - 8));
+      ctx.fillText(this.autoTrackEnabled && !this.roiLocked ? 'Face (Auto-Track)' : 'Face rPPG ROI', fx + 6, Math.max(16, fr.y - 8));
     }
 
     const tr = toDisplayRect(this.torsoRoi);
@@ -680,18 +717,24 @@ export class WebcamController {
     ctx.stroke();
     ctx.setLineDash([]);
 
+    const tx = Math.max(8, Math.min(w - 170, tr.x));
     ctx.fillStyle = 'rgba(11, 18, 32, 0.78)';
-    ctx.fillRect(tr.x, Math.max(2, tr.y - 22), 165, 20);
+    ctx.fillRect(tx, Math.max(2, tr.y - 22), 165, 20);
     ctx.fillStyle = '#34d399';
     ctx.font = '600 12px system-ui, sans-serif';
-    ctx.fillText('Upper-Torso 5-ROI (RR)', tr.x + 6, Math.max(16, tr.y - 8));
+    ctx.fillText('Upper-Torso 5-ROI (RR)', tx + 6, Math.max(16, tr.y - 8));
   }
 
   _bindPointerEvents() {
     const toRawNorm = (ev) => {
       const rect = this.overlay.getBoundingClientRect();
-      let nx = (ev.clientX - rect.left) / Math.max(1, rect.width);
-      const ny = (ev.clientY - rect.top) / Math.max(1, rect.height);
+      const vw = Math.max(1, rect.width);
+      const vh = Math.max(1, rect.height);
+      const cover = this._getCoverTransform(vw, vh);
+      const vx = ev.clientX - rect.left;
+      const vy = ev.clientY - rect.top;
+      let nx = (vx + cover.cropX) / Math.max(1, cover.dispW);
+      const ny = (vy + cover.cropY) / Math.max(1, cover.dispH);
       if (this.mirror && this.mode !== 'finger_ppg') nx = 1 - nx;
       return { x: Math.min(1, Math.max(0, nx)), y: Math.min(1, Math.max(0, ny)) };
     };
