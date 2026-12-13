@@ -38,6 +38,8 @@ class EulerianRespRateEngine(
     private var frameCounter: Int = 0
     private var rigidMotionCount: Int = 0
     private var lastRigidMotionFlag: Boolean = false
+    private var lastMotionGated: Boolean = false
+    private val breathCounter = BreathCounter(invertThermalPolarity = false)
 
     init {
         var w = width
@@ -62,24 +64,41 @@ class EulerianRespRateEngine(
         frameCounter = 0
         rigidMotionCount = 0
         lastRigidMotionFlag = false
+        lastMotionGated = false
+        breathCounter.reset()
     }
 
     fun elapsedSeconds(): Double = resampler.elapsedSeconds()
 
     /**
      * Pushes a normalized gravity-vertical grayscale torso ROI frame (`[0f..1f]`, row-major `width * height`).
+     * [boxDyPatchPx] compensates rigid vertical chest-box translation when Auto-Track is active.
      */
-    fun addLumaFrame(timestampMs: Double, luma: FloatArray): Boolean {
+    fun addLumaFrame(
+        timestampMs: Double,
+        luma: FloatArray,
+        boxDyPatchPx: Double = 0.0,
+        motionGated: Boolean = false
+    ): Boolean {
         val expected = width * height
         if (luma.size != expected) return false
 
         luma.copyInto(curGauss[0])
         buildPyramidAndRiesz()
+        lastMotionGated = motionGated
 
         if (!hasPrevFrame) {
             swapCurrentToPrev()
             hasPrevFrame = true
             // Seed t0 with 0 flow so resampler starts immediately on frame 0
+            return resampler.addSample(timestampMs, DoubleArray(5))
+        }
+
+        if (motionGated) {
+            swapCurrentToPrev()
+            frameCounter++
+            rigidMotionCount++
+            lastRigidMotionFlag = true
             return resampler.addSample(timestampMs, DoubleArray(5))
         }
 
@@ -139,9 +158,10 @@ class EulerianRespRateEngine(
         }
 
         val flows = DoubleArray(5)
+        val boxComp = boxDyPatchPx * 0.55
         for (r in 0 until 5) {
             flows[r] = if (regionWeightSum[r] > 1e-7) {
-                regionFlowSum[r] / regionWeightSum[r]
+                (regionFlowSum[r] / regionWeightSum[r]) + boxComp
             } else {
                 0.0
             }
@@ -361,9 +381,20 @@ class EulerianRespRateEngine(
                 status = VitalStatus.LOW_QUALITY,
                 spectrumHz = FloatArray(0),
                 spectrumPower = FloatArray(0),
-                regionWaveforms = previewWaves
+                regionWaveforms = previewWaves,
+                breathCount = breathCounter.count,
+                breathPhase = BreathPhase.IDLE,
+                lastBreathIntervalSec = breathCounter.lastIntervalSec
             )
         }
+
+        breathCounter.updateFromBandpassed(
+            windowStartMs = resampled.windowStartMs,
+            fs = fs,
+            filtered = filteredRegions[0],
+            minAbsAmp = 0.008,
+            motionGated = lastMotionGated
+        )
 
         val kMin = max(1, (VitalsConstants.RR_FILTER_MIN_HZ / df).toInt())
         val kMax = min(ensPwr.size - 1, (VitalsConstants.RR_FILTER_MAX_HZ / df).toInt())
@@ -426,7 +457,10 @@ class EulerianRespRateEngine(
             status = status,
             spectrumHz = specHz,
             spectrumPower = specPwr,
-            regionWaveforms = previewWaves
+            regionWaveforms = previewWaves,
+            breathCount = breathCounter.count,
+            breathPhase = breathCounter.currentPhase,
+            lastBreathIntervalSec = breathCounter.lastIntervalSec
         )
     }
 

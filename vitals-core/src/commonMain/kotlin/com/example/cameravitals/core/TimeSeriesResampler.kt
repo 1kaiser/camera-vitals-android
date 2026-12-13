@@ -66,7 +66,8 @@ class TimeSeriesResampler(
         val channels: Array<DoubleArray>,
         val uniformCount: Int,
         val durationSec: Double,
-        val effectiveFps: Double
+        val effectiveFps: Double,
+        val windowStartMs: Double = 0.0
     )
 
     /**
@@ -129,7 +130,8 @@ class TimeSeriesResampler(
             channels = out,
             uniformCount = count,
             durationSec = durationSec,
-            effectiveFps = fps
+            effectiveFps = fps,
+            windowStartMs = tStart
         )
     }
 }

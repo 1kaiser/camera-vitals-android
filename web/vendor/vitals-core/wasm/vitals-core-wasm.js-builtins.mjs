@@ -7,6 +7,10 @@ export const substring = (s, start, end) => {
     return s.substring(start, end);
 }
 
+export const compare = (a, b) => {
+    return a === b ? 0 : a < b ? -1 : 1;
+}
+
 export const equals = (a, b) => a === b ? 1 : 0
 const moduleFromCharCodeArray = new WebAssembly.Module(new Uint8Array([
   0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x0b, 0x02, 0x5e,

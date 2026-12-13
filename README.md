@@ -16,18 +16,27 @@ Implemented strictly clean-room from published peer-reviewed methods — never d
 | Mode | Camera & Sensors | Supported Surfaces | Core DSP Pipeline (`:vitals-core`) |
 |---|---|---|---|
 | **Finger PPG (HR)** (`finger_ppg`) | Rear camera + LED torch | Android Phones & flash-equipped Tablets (`:app`), mobile Chrome PWA | 5 spatial ROIs (Full, Left, Right, Top, Bottom), `0.67 R + 0.33 G`, `3x` MA clamp, `30-360 BPM` Butterworth bandpass, FFT + `1st+2nd+3rd` harmonic sum |
-| **Dual Front/Back (HR + RR)** (`dual_rppg`) | **Front or Back** RGB camera (+ optional USB Thermal) | **Desktop/Laptop Webcams (`web/`)**, **Android Tablets (`:app`)**, **Android Phones (`:app`)** | Facial rPPG (`POS + CHROM`, `40-210 BPM`) + Upper-Torso Eulerian Riesz-pyramid vertical flow (`6-60 br/min`) + concurrent Thermal RR (`Δ` cross-check) |
-| **Front/Back Chest RR** (`resp_only`) | **Front or Back** RGB camera (+ optional USB Thermal) | Phones, Tablets, Desktop Webcams | 3-level Gaussian/Riesz pyramid (`80x96` gravity-vertical luma patch), 5-region spectral-spatial ensemble, `6-60 br/min` bandpass + zero-crossing fallback (`SNR < -4.0 dB`) |
-| **Thermal Airflow RR** (`thermal_only`) | USB-C HT-203U / InfiRay / HIK (`256x192`) or UVC thermal webcam | Android Phones/Tablets (`:app`) + Desktop PWA (`web/`) | Differential nostril-vs-reference `°C` (`T_roi - T_ref`), NUC shutter step clamp (`|ΔT| > 1.5 °C`), `0.10-1.00 Hz` bandpass FFT + zero-crossing fallback |
+| **Dual Front/Back (HR + RR)** (`dual_rppg`) | **Front or Back** RGB camera (+ optional USB Thermal) | **Desktop/Laptop Webcams (`web/`)**, **Android Tablets (`:app`)**, **Android Phones (`:app`)** | Continuous auto-tracked face skin ROI (Camera2 ISP `STATISTICS_FACE_DETECT_MODE_SIMPLE` + YCbCr fallback / Browser `FaceDetector`), Bae et al. `2.5x / 1.4x` chest ROI w/ box-velocity compensation & Eulerian Riesz-pyramid flow (`6-60 br/min`), live `BreathCounter` (`INHALE`/`EXHALE`/`IDLE`), + Facial rPPG (`POS + CHROM`) |
+| **Front/Back Chest RR** (`resp_only`) | **Front or Back** RGB camera (+ optional USB Thermal) | Phones, Tablets, Desktop Webcams | Auto-tracked or draggable `80x96` gravity-vertical luma patch, 3-level Riesz pyramid w/ box-velocity compensation & high-speed motion gate, 5-region ensemble + zero-crossing fallback + cumulative breath counter |
+| **Thermal Airflow RR** (`thermal_only`) | USB-C HT-203U / InfiRay / HIK (`256x192`) or UVC thermal webcam | Android Phones/Tablets (`:app`) + Desktop PWA (`web/`) | Pure-Kotlin zero-ML `ThermalFaceTracker` (coarse warm-skin/neck-constriction lock + `64x64` DoG FFT sub-pixel phase correlation + `> 18 px/s` velocity gate), differential nostril vs cool-room `P20` `°C`, NUC step clamp, `0.10-1.00 Hz` bandpass + `BreathCounter` |
+
+---
+
+## Multi-Person Profiles & Breath Counting (`:app` & `web/`)
+
+- **Live Breath Counting (`BreathCounter`)**: Tracks cumulative breaths (`breathCount`), instantaneous respiratory phase (`INHALE` / `EXHALE` / `IDLE`), and last breath interval (`s`) for both RGB Chest RR and Thermal Airflow RR using adaptive refractory hysteresis on the filtered signal (inverted polarity for thermal nostril cooling on inhalation).
+- **100% On-Device Person Database & Face Matching (`FaceProfileMatcher`)**: Extracts an illumination-invariant `96`-dimensional normalized `YCbCr + |Gx|,|Gy| + local std` appearance descriptor from `32x32` face patches (live camera preview **or** uploaded/gallery photo).
+  - **Android (`:app`)**: `SqliteProfileDatabase` (`camera_vitals_profiles.db`) persists people, avatar thumbnails, and timestamped vitals/breath sessions; raw thermal captures are grouped into `files/thermal_sessions/<profileSlug>/thermal_<timestamp>/` and exportable per person to CSV.
+  - **Webcam PWA (`web/`)**: `IndexedDB v2` (`camera_vitals_db`) stores enrolled profiles & per-person sessions (`Person CSV`, `Run CSV`, `JSON`, `All People` filter).
 
 ---
 
 ## Lossless Raw Thermal Recording (`:app` & `web/`)
 
-- **Android (`:app`)**: Tap **`Save .raw`** (runs at up to `25 FPS` on a dedicated non-blocking writer thread using `ArrayBlockingQueue(32)`) to save sessions under `files/thermal_sessions/thermal_<timestamp>/`:
+- **Android (`:app`)**: Tap **`Save .raw`** (runs at up to `25 FPS` on a dedicated non-blocking writer thread using `ArrayBlockingQueue(32)`) to save sessions under `files/thermal_sessions/<profileSlug>/thermal_<timestamp>/`:
   - `%08d_thermal.raw`: lossless little-endian `uint16` `256x192` matrix (`98,304` bytes)
-  - `thermal_frames.csv`: synchronized timestamps, `min/roi/ref/center/max °C`, `hr_bpm`, `rgb_rr_br_min`, `thermal_rr_br_min`, `camera_facing`, `thermal_rot_deg`
-  - `session_meta.json`: resolution, calibration mode (`xtherm_lut` / `ht203u_linear` / `kelvin64`), orientation, and thermal ROI rectangle
+  - `thermal_frames.csv`: synchronized timestamps, `min/roi/ref/center/max °C`, `hr_bpm`, `rgb_rr_br_min`, `thermal_rr_br_min`, `camera_facing`, `thermal_rot_deg`, `profile_slug`, `rgb_breath_count`, `thermal_breath_count`, and tracked normalized `thermal_face_box` / `thermal_nostril_box` / `rgb_face_box`
+  - `session_meta.json`: resolution, calibration mode (`xtherm_lut` / `ht203u_linear` / `kelvin64`), orientation, breath totals, and tracked ROIs
 - **Python loader for saved `.raw` frames**:
   ```python
   import numpy as np
@@ -55,12 +64,12 @@ Implemented strictly clean-room from published peer-reviewed methods — never d
 
 | Target / Suite | Workload / Input | Measured Result |
 |---|---|---|
-| **`:vitals-core:jvmTest`** | 6 synthetic unit tests (PPG, POS rPPG, Eulerian RR, Thermal RR w/ NUC jump, gating) | **6/6 passed** |
-| **`:vitals-core:wasmJsNodeTest`** | Same 6 synthetic unit tests in Node WasmGC | **6/6 passed** |
-| **`:vitals-core:jsNodeTest`** | Same 6 synthetic unit tests in Node JS(IR) | **6/6 passed** |
-| **`:app:testDebugUnitTest`** | 6 unit tests (rotations, YUV, `Xtherm` + `ThermalRawCodec`, `ThermalFrameRecorder`, host benchmark) | **6/6 passed**; host JVM: PPG **`0.005 ms`**, rPPG **`0.010 ms`**, RR **`0.617 ms`**, Thermal **`0.001 ms/frame`** |
-| **Redmi 13C 5G (`23124RN87I`) ADB** | On-device `OnDeviceBenchmark.kt` (`arm64-v8a`) | PPG **`0.351 ms/frame`** (`72.00 BPM`), rPPG **`0.369 ms/frame`** (`64.00 BPM`), RR **`9.978 ms/frame`** incl. synthetic gen (`16.01 br/min`), **`passed: true`** *(note: physical USB-C HT-203U live dongle capture awaits interactive plug-in)* |
-| **Headless Chrome PWA (`verify_pwa_chrome.py`)** | Live `640x480 @ 30 FPS` `.y4m` stream in `wasmJs` Web Worker | **`HR = 72.01 BPM`**, **`RR = 16.18 br/min`**, `1.4–1.5 ms/frame`, `0` JS errors |
+| **`:vitals-core:jvmTest`** | 9 synthetic unit tests (PPG, POS rPPG, Eulerian RR + box shift, Thermal RR + gate, `BreathCounter`, `ThermalFaceTracker`, `FaceProfileMatcher`) | **9/9 passed** |
+| **`:vitals-core:wasmJsNodeTest`** | Same 9 synthetic unit tests in Node WasmGC | **9/9 passed** |
+| **`:vitals-core:jsNodeTest`** | Same 9 synthetic unit tests in Node JS(IR) | **9/9 passed** |
+| **`:app:testDebugUnitTest`** | 9 unit tests (rotations/inverse Camera2 mapping, YUV, `Xtherm` + `ThermalRawCodec`, per-profile `ThermalFrameRecorder`, SQLite CSV helper, `OnDeviceBenchmark`) | **9/9 passed**; host JVM: PPG **`0.003 ms`**, rPPG **`0.008 ms`**, RR **`0.686 ms`**, Thermal RR **`0.022 ms`**, `ThermalFaceTracker` **`6.290 ms/frame`** (`rgbBreaths=5`, `thermalBreaths=5`, `passed: true`) |
+| **Redmi 13C 5G (`23124RN87I`) ADB** | Baseline on-device `OnDeviceBenchmark` (`arm64-v8a`) | PPG **`0.351 ms/frame`**, rPPG **`0.369 ms/frame`**, RR **`9.978 ms/frame`** incl. synthetic gen, `passed: true` *(updated breath-count + auto-track APK built cleanly as `app-debug.apk`)* |
+| **Headless Chrome PWA (`verify_pwa_chrome.py`)** | Live `640x480 @ 30 FPS` `.y4m` stream in `wasmJs` Web Worker (`16s` + IndexedDB v2 enrollment check) | **`HR = 72.01 BPM`**, **`RR = 16.25 br/min`**, **`Breaths = 3 (INHALE)`**, **`Profiles = 2`**, `0` JS errors |
 | **Android Debug APK (`:app:assembleDebug`)** | Gradle AGP `9.0.1` + Kotlin `2.3.20` + CameraX `1.3.1` + USB Host Bulk-UVC | Built `app-debug.apk` cleanly (`minSdk 24`, `targetSdk 36`) |
 
 ---

@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0b1220" />
-  <title>Camera Vitals — Heart Rate, Respiratory &amp; Thermal</title>
+  <title>Camera Vitals — Heart Rate, Respiratory, Breath Count &amp; Profiles</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="stylesheet" href="./styles.css" />
@@ -15,7 +15,7 @@
       <img src="./icons/icon-192.png" alt="Camera Vitals icon" class="brand-icon" />
       <div>
         <h1>Camera Vitals + Thermal</h1>
-        <p class="subtitle">Clean-room PPG, rPPG, Eulerian &amp; Thermal Airflow Monitor</p>
+        <p class="subtitle">Clean-room PPG, rPPG, Breath Counting &amp; Local Multi-Person DB</p>
       </div>
     </div>
     <div class="badges">
@@ -26,12 +26,24 @@
   </header>
 
   <div class="disclaimer-bar">
-    <strong>General Wellness &amp; Research Use Only:</strong> Not a medical device or clinical diagnostic tool. All video processing runs 100% locally in your browser via WebAssembly/JS Workers — zero video leaves your device.
+    <strong>General Wellness &amp; Research Use Only:</strong> Not a medical device or clinical diagnostic tool. All video, breath counting, and face-profile matching run 100% locally in your browser — zero data leaves your device.
   </div>
 
   <main class="dashboard">
     <!-- Left Pane: Camera + Secondary USB Thermal Stage -->
     <section class="card camera-pane">
+      <div class="profile-bar">
+        <img id="profileAvatar" class="profile-avatar" src="./icons/icon-192.png" alt="Active person avatar" />
+        <label for="profileSelect" class="sr-only">Active person profile</label>
+        <select id="profileSelect" class="select-input select-small"></select>
+        <span id="profileMatchBadge" class="badge badge-muted">Manual</span>
+        <input id="profileNameInput" class="text-input-small" type="text" placeholder="Person name..." maxlength="32" />
+        <button id="enrollLiveBtn" class="btn btn-small" type="button" title="Capture current face box to create a new person profile">Enroll Live</button>
+        <button id="enrollPhotoBtn" class="btn btn-small" type="button" title="Enroll a new person from an uploaded portrait photo">Upload Photo</button>
+        <input id="enrollPhotoInput" type="file" accept="image/*" class="hidden" />
+        <button id="deleteProfileBtn" class="btn btn-small" type="button" disabled>Delete</button>
+      </div>
+
       <div class="toolbar">
         <div class="mode-tabs" role="tablist" aria-label="Measurement Mode">
           <button id="modeDualBtn" class="tab-btn active" data-mode="dual_rppg" type="button">Dual Webcam (HR + RR)</button>
@@ -71,7 +83,7 @@
 
       <div class="action-bar">
         <button id="startStopBtn" class="btn btn-primary" type="button">Start 30s Measurement</button>
-        <button id="autoRoiBtn" class="btn btn-secondary" type="button">Auto-Frame Face &amp; Chest</button>
+        <button id="autoRoiBtn" class="btn btn-secondary active-track" type="button">Auto-Track: On</button>
         <button id="torchBtn" class="btn btn-secondary hidden" type="button">Torch: Off</button>
         <label class="toggle-inline">
           <input id="continuousToggle" type="checkbox" />
@@ -82,10 +94,10 @@
       <div class="progress-track" aria-label="Measurement Progress">
         <div id="progressFill" class="progress-fill" style="width: 0%;"></div>
       </div>
-      <p id="statusLine" class="status-line">Allow camera access, align your face and upper torso (or fingertip / USB thermal), then press Start.</p>
+      <p id="statusLine" class="status-line">Select/enroll a person profile, align face &amp; upper torso (or USB thermal), then press Start.</p>
     </section>
 
-    <!-- Right Pane: Live Metrics, Waveforms, Spectrum & History -->
+    <!-- Right Pane: Live Metrics, Breath Counts, Waveforms, Spectrum & DB History -->
     <section class="metrics-pane">
       <div class="kpi-grid">
         <article class="card kpi-card kpi-hr">
@@ -109,7 +121,7 @@
             <span id="rrValue" class="kpi-value">--</span>
             <span class="kpi-unit">br/min</span>
           </div>
-          <div id="rrMeta" class="kpi-meta">SQI: -- &bull; SNR: -- dB</div>
+          <div id="rrMeta" class="kpi-meta">0 breaths &bull; IDLE &bull; SQI: --</div>
         </article>
       </div>
 
@@ -123,7 +135,7 @@
             <span id="thermalValue" class="kpi-value">--</span>
             <span class="kpi-unit">br/min</span>
           </div>
-          <div id="thermalMeta" class="kpi-meta">SQI: -- &bull; Swing: -- °C</div>
+          <div id="thermalMeta" class="kpi-meta">0 breaths &bull; IDLE &bull; Swing: -- °C</div>
         </article>
 
         <article class="card kpi-card kpi-delta">
@@ -161,10 +173,15 @@
 
       <article class="card history-card">
         <div class="chart-header">
-          <span>Local History &amp; Research Export</span>
+          <span id="historyTitle">Person History DB</span>
           <div class="export-btns">
-            <button id="exportCsvBtn" class="btn btn-small" type="button">Export CSV</button>
-            <button id="exportJsonBtn" class="btn btn-small" type="button">Export JSON</button>
+            <label class="toggle-inline-small">
+              <input id="filterAllToggle" type="checkbox" />
+              <span>All People</span>
+            </label>
+            <button id="exportPersonCsvBtn" class="btn btn-small" type="button">Person CSV</button>
+            <button id="exportCsvBtn" class="btn btn-small" type="button">Run CSV</button>
+            <button id="exportJsonBtn" class="btn btn-small" type="button">JSON</button>
           </div>
         </div>
         <ul id="historyList" class="history-list">

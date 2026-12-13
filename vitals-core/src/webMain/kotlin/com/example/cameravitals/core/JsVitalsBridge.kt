@@ -57,13 +57,23 @@ fun pushFaceRgb(timestampMs: Double, r: Double, g: Double, b: Double) {
  */
 @JsExport
 fun pushTorsoLumaLatin1(timestampMs: Double, lumaCodeUnits: String) {
+    pushTorsoLumaLatin1WithShift(timestampMs, lumaCodeUnits, 0.0, false)
+}
+
+@JsExport
+fun pushTorsoLumaLatin1WithShift(
+    timestampMs: Double,
+    lumaCodeUnits: String,
+    boxDyPatchPx: Double,
+    motionGated: Boolean
+) {
     val len = lumaCodeUnits.length
     val floats = FloatArray(len)
     val inv255 = 1.0f / 255.0f
     for (i in 0 until len) {
         floats[i] = (lumaCodeUnits[i].code and 0xFF) * inv255
     }
-    activeWebSession.pushTorsoLumaFloats(timestampMs, floats)
+    activeWebSession.pushTorsoLumaFloats(timestampMs, floats, boxDyPatchPx = boxDyPatchPx, motionGated = motionGated)
 }
 
 @JsExport
@@ -74,7 +84,50 @@ fun pushThermalTempSample(
     minTempC: Double,
     maxTempC: Double
 ) {
-    activeWebSession.pushThermalSample(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC)
+    activeWebSession.pushThermalSample(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC, motionGated = false)
+}
+
+@JsExport
+fun pushThermalTempSampleGated(
+    timestampMs: Double,
+    roiMeanTempC: Double,
+    refMeanTempC: Double,
+    minTempC: Double,
+    maxTempC: Double,
+    motionGated: Boolean
+) {
+    activeWebSession.pushThermalSample(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC, motionGated = motionGated)
+}
+
+@JsExport
+fun extractFaceDescriptorCsv(rgb32Latin1: String): String {
+    val desc = FaceProfileMatcher.extractDescriptorFromLatin1Rgb32(rgb32Latin1)
+    return FaceProfileMatcher.encodeCsv(desc)
+}
+
+/**
+ * Accepts `candidatesPipeDelimited` formatted as `id1=csv1|id2=csv2|...`
+ * and returns `{"profileId":"...","score":0.91,"margin":0.14}` or `"null"`.
+ */
+@JsExport
+fun matchFaceDescriptorJson(queryCsv: String, candidatesPipeDelimited: String): String {
+    val q = FaceProfileMatcher.decodeCsv(queryCsv)
+    if (q.size != FaceProfileMatcher.DESCRIPTOR_DIM || candidatesPipeDelimited.isBlank()) return "null"
+    val cands = ArrayList<Pair<String, FloatArray>>()
+    for (entry in candidatesPipeDelimited.split('|')) {
+        val eq = entry.indexOf('=')
+        if (eq <= 0) continue
+        val id = entry.substring(0, eq)
+        val vec = FaceProfileMatcher.decodeCsv(entry.substring(eq + 1))
+        if (vec.size == FaceProfileMatcher.DESCRIPTOR_DIM) {
+            cands.add(id to vec)
+        }
+    }
+    val m = FaceProfileMatcher.matchProfile(q, cands) ?: return "null"
+    val escId = m.profileId.replace("\"", "\\\"")
+    val scoreScaled = kotlin.math.round(m.score * 1000.0) / 1000.0
+    val marginScaled = kotlin.math.round(m.margin * 1000.0) / 1000.0
+    return "{\"profileId\":\"$escId\",\"score\":$scoreScaled,\"margin\":$marginScaled}"
 }
 
 @JsExport

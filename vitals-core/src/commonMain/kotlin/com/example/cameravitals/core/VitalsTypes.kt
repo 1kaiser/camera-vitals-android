@@ -57,6 +57,19 @@ enum class VitalStatus {
     LOW_QUALITY
 }
 
+enum class BreathPhase {
+    IDLE,
+    INHALE,
+    EXHALE
+}
+
+data class TrackedBox(
+    val x: Float,
+    val y: Float,
+    val w: Float,
+    val h: Float
+)
+
 data class HeartRateEstimate(
     val bpm: Double,
     val snrDb: Double,
@@ -82,7 +95,10 @@ data class RespRateEstimate(
     val status: VitalStatus,
     val spectrumHz: FloatArray,
     val spectrumPower: FloatArray,
-    val regionWaveforms: Array<FloatArray>
+    val regionWaveforms: Array<FloatArray>,
+    val breathCount: Int = 0,
+    val breathPhase: BreathPhase = BreathPhase.IDLE,
+    val lastBreathIntervalSec: Double = 0.0
 )
 
 data class ThermalRespRateEstimate(
@@ -100,7 +116,10 @@ data class ThermalRespRateEstimate(
     val status: VitalStatus,
     val spectrumHz: FloatArray,
     val spectrumPower: FloatArray,
-    val waveform: FloatArray
+    val waveform: FloatArray,
+    val breathCount: Int = 0,
+    val breathPhase: BreathPhase = BreathPhase.IDLE,
+    val lastBreathIntervalSec: Double = 0.0
 )
 
 data class DualVitalsSnapshot(

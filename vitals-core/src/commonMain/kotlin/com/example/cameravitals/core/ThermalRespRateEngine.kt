@@ -23,6 +23,10 @@ class ThermalRespRateEngine {
     private var lastMaxTempC: Double = 0.0
     private var prevRawTempC: Double = Double.NaN
     private var nucStepFlag: Boolean = false
+    private var lastDiffTemp: Double = 0.0
+    private var hasValidDiff: Boolean = false
+    private var lastMotionGated: Boolean = false
+    private val breathCounter = BreathCounter(invertThermalPolarity = true)
 
     fun reset() {
         resampler.clear()
@@ -31,6 +35,10 @@ class ThermalRespRateEngine {
         lastMaxTempC = 0.0
         prevRawTempC = Double.NaN
         nucStepFlag = false
+        lastDiffTemp = 0.0
+        hasValidDiff = false
+        lastMotionGated = false
+        breathCounter.reset()
     }
 
     fun elapsedSeconds(): Double = resampler.elapsedSeconds()
@@ -42,15 +50,29 @@ class ThermalRespRateEngine {
         roiMeanTempC: Double,
         refMeanTempC: Double = Double.NaN,
         minTempC: Double = roiMeanTempC,
-        maxTempC: Double = roiMeanTempC
+        maxTempC: Double = roiMeanTempC,
+        motionGated: Boolean = false
     ): Boolean {
         if (!roiMeanTempC.isFinite()) return false
-        val diffTemp = if (refMeanTempC.isFinite()) roiMeanTempC - refMeanTempC else roiMeanTempC
+        lastMotionGated = motionGated
+        val rawDiff = if (refMeanTempC.isFinite()) roiMeanTempC - refMeanTempC else roiMeanTempC
 
-        if (prevRawTempC.isFinite() && abs(roiMeanTempC - prevRawTempC) > 1.5) {
-            nucStepFlag = true
+        // Hold last valid differential reading during rapid head relocation so relocation steps
+        // do not ring the 0.10 Hz lower filter edge.
+        val diffTemp = if (motionGated && hasValidDiff) {
+            lastDiffTemp
+        } else {
+            lastDiffTemp = rawDiff
+            hasValidDiff = true
+            rawDiff
         }
-        prevRawTempC = roiMeanTempC
+
+        if (!motionGated) {
+            if (prevRawTempC.isFinite() && abs(roiMeanTempC - prevRawTempC) > 1.5) {
+                nucStepFlag = true
+            }
+            prevRawTempC = roiMeanTempC
+        }
         lastRoiTempC = roiMeanTempC
         if (minTempC.isFinite()) lastMinTempC = minTempC
         if (maxTempC.isFinite()) lastMaxTempC = maxTempC
@@ -140,9 +162,20 @@ class ThermalRespRateEngine {
                 status = VitalStatus.LOW_QUALITY,
                 spectrumHz = FloatArray(0),
                 spectrumPower = FloatArray(0),
-                waveform = previewWave
+                waveform = previewWave,
+                breathCount = breathCounter.count,
+                breathPhase = BreathPhase.IDLE,
+                lastBreathIntervalSec = breathCounter.lastIntervalSec
             )
         }
+
+        breathCounter.updateFromBandpassed(
+            windowStartMs = resampled.windowStartMs,
+            fs = fs,
+            filtered = filtered,
+            minAbsAmp = 0.015,
+            motionGated = lastMotionGated
+        )
 
         val power = SignalFilters.hannPowerSpectrum(filtered, minFftSize = 4096)
         val fftSize = (power.size - 1) * 2
@@ -210,7 +243,10 @@ class ThermalRespRateEngine {
             status = status,
             spectrumHz = specHz,
             spectrumPower = specPwr,
-            waveform = previewWave
+            waveform = previewWave,
+            breathCount = breathCounter.count,
+            breathPhase = breathCounter.currentPhase,
+            lastBreathIntervalSec = breathCounter.lastIntervalSec
         )
     }
 

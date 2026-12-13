@@ -183,5 +183,153 @@ class VitalsCoreTest {
         val est = thermal.estimate(targetDurationSec = 14.0)
         assertTrue(est.confidenceSqi < 0.3, "Expected low SQI on flat thermal noise, got ${est.confidenceSqi}")
         assertTrue(est.status == VitalStatus.LOW_QUALITY)
+        assertTrue(est.breathCount == 0, "Flat noise should record 0 breaths, got ${est.breathCount}")
+    }
+
+    @Test
+    fun breathCounterTracksEulerianAndThermalCyclesAndHonorsMotionGate() {
+        val euler = EulerianRespRateEngine(width = 80, height = 96)
+        val fRr = 15.0 / 60.0 // 15 br/min -> 5 cycles in 20 s
+        val frame = FloatArray(80 * 96)
+        for (i in 0..480) {
+            val tMs = i * (1000.0 / 24.0)
+            val dy = 1.1 * sin(2.0 * PI * fRr * (tMs / 1000.0))
+            for (py in 0 until 96) {
+                val stripe = 0.5 + 0.3 * sin(2.0 * PI * (py - dy) / 10.0)
+                for (px in 0 until 80) frame[py * 80 + px] = stripe.toFloat().coerceIn(0f, 1f)
+            }
+            euler.addLumaFrame(tMs, frame)
+        }
+        val rEst = euler.estimate(20.0)
+        assertTrue(rEst.breathCount in 4..5, "Expected 4-5 Eulerian breaths in 20s at 15 br/min, got ${rEst.breathCount}")
+        assertTrue(rEst.lastBreathIntervalSec in 3.2..4.8, "Expected ~4.0s breath interval, got ${rEst.lastBreathIntervalSec}")
+
+        val thm = ThermalRespRateEngine()
+        val fThm = 18.0 / 60.0 // 18 br/min -> 6 cycles in 20 s
+        for (i in 0 until 500) {
+            val tMs = i * 40.0
+            val breath = 0.55 * sin(2.0 * PI * fThm * (tMs / 1000.0))
+            thm.addThermalSample(tMs, 35.5 + breath, 34.8, motionGated = false)
+        }
+        val tEstBeforeGate = thm.estimate(20.0)
+        assertTrue(tEstBeforeGate.breathCount in 5..6, "Expected 5-6 thermal breaths in 20s at 18 br/min, got ${tEstBeforeGate.breathCount}")
+        val savedCount = tEstBeforeGate.breathCount
+
+        // Push synthetic relocation spike while motionGated=true -> must not increment breaths or corrupt RR
+        for (k in 0 until 25) {
+            val tMs = 20_000.0 + k * 40.0
+            thm.addThermalSample(tMs, 39.0 + k * 0.2, 30.0, motionGated = true)
+        }
+        val tEstGated = thm.estimate(21.0)
+        assertTrue(tEstGated.breathCount == savedCount, "Motion gate should hold breathCount=$savedCount, got ${tEstGated.breathCount}")
+    }
+
+    @Test
+    fun thermalFaceTrackerLocksOntoMovingHeadAndRecoversBreathing() {
+        val w = 192
+        val h = 256
+        val tracker = ThermalFaceTracker()
+        val rrEngine = ThermalRespRateEngine()
+        val temp = FloatArray(w * h)
+        val trueRr = 18.0
+        val fHz = trueRr / 60.0
+        var lockedFrames = 0
+
+        for (i in 0 until 420) {
+            val tMs = i * 50.0 // 20 FPS -> 21 s
+            val tSec = tMs / 1000.0
+            val headCx = 96.0 + 16.0 * sin(2.0 * PI * 0.08 * tSec)
+            val headCy = 66.0 + 8.0 * sin(2.0 * PI * 0.06 * tSec)
+            val breathAir = -0.65 * sin(2.0 * PI * fHz * tSec)
+
+            for (y in 0 until h) {
+                val ro = y * w
+                for (x in 0 until w) {
+                    var t = 29.2f
+                    // Clothed torso shoulders
+                    val dxTorso = (x - headCx) / 68.0
+                    val dyTorso = (y - (headCy + 95.0)) / 92.0
+                    if (y > headCy + 34.0 && dxTorso * dxTorso + dyTorso * dyTorso < 1.0) {
+                        t = 33.4f
+                    }
+                    // Warm exposed face oval
+                    val dxFace = (x - headCx) / 30.0
+                    val dyFace = (y - headCy) / 38.0
+                    if (dxFace * dxFace + dyFace * dyFace < 1.0) {
+                        t = 39.2f
+                        // Upper-third eye sockets for strong DoG phase-correlation structure
+                        val dyEye = (y - (headCy - 22.0)) / 5.5
+                        val dEyeL = (x - (headCx - 12.0)) / 6.5
+                        val dEyeR = (x - (headCx + 12.0)) / 6.5
+                        if (dEyeL * dEyeL + dyEye * dyEye < 1.0 || dEyeR * dEyeR + dyEye * dyEye < 1.0) {
+                            t = 36.2f
+                        }
+                        // Breathing nostril vents at mid-face
+                        val dNosX = (x - headCx) / 8.0
+                        val dNosY = (y - (headCy - 5.0)) / 6.5
+                        if (dNosX * dNosX + dNosY * dNosY < 1.0) {
+                            t = (38.0 + breathAir).toFloat()
+                        }
+                    }
+                    temp[ro + x] = t
+                }
+            }
+
+            val tr = tracker.update(tMs, temp, w, h)
+            if (tr.locked) lockedFrames++
+            rrEngine.addThermalSample(
+                timestampMs = tMs,
+                roiMeanTempC = tr.nostrilTempC,
+                refMeanTempC = tr.bgP20TempC,
+                motionGated = false
+            )
+        }
+
+        assertTrue(lockedFrames >= 400, "Expected >= 400 locked frames out of 420, got $lockedFrames")
+        val est = rrEngine.estimate(21.0)
+        assertTrue(
+            abs(est.breathsPerMin - trueRr) <= 0.8,
+            "Expected ~$trueRr br/min under motion, got ${est.breathsPerMin} (sqi=${est.confidenceSqi}, swing=${est.roiSwingTempC}, roi=${est.roiMeanTempC})"
+        )
+        assertTrue(est.breathCount >= 4, "Expected >= 4 breaths recovered under motion, got ${est.breathCount}")
+    }
+
+    @Test
+    fun faceProfileMatcherSeparatesDifferentFacesUnderBrightnessShift() {
+        fun makeFacePatch(skinTone: DoubleArray, featureBias: Double): FloatArray {
+            val out = FloatArray(32 * 32 * 3)
+            for (y in 0 until 32) {
+                for (x in 0 until 32) {
+                    var mul = 1.0
+                    // Eyes
+                    if (y in 9..12 && (x in 6..11 || x in 20..25)) mul -= 0.35 + featureBias
+                    // Nose ridge & mouth
+                    if (x in 14..17 && y in 13..21) mul += 0.12 - featureBias * 0.5
+                    if (y in 23..25 && x in 10..21) mul -= 0.25 - featureBias * 0.6
+                    val idx = (y * 32 + x) * 3
+                    out[idx] = (skinTone[0] * mul).toFloat().coerceIn(0f, 255f)
+                    out[idx + 1] = (skinTone[1] * mul).toFloat().coerceIn(0f, 255f)
+                    out[idx + 2] = (skinTone[2] * mul).toFloat().coerceIn(0f, 255f)
+                }
+            }
+            return out
+        }
+
+        val personA = FaceProfileMatcher.extractDescriptorFromRgb32(makeFacePatch(doubleArrayOf(190.0, 145.0, 120.0), 0.0))
+        // Darker lighting (0.65x exposure) + encoded/decoded through CSV
+        val personADimRaw = makeFacePatch(doubleArrayOf(123.5, 94.3, 78.0), 0.0)
+        val personADim = FaceProfileMatcher.decodeCsv(
+            FaceProfileMatcher.encodeCsv(FaceProfileMatcher.extractDescriptorFromRgb32(personADimRaw))
+        )
+        // Distinct person B (different proportions & cooler undertone gradient)
+        val personB = FaceProfileMatcher.extractDescriptorFromRgb32(makeFacePatch(doubleArrayOf(140.0, 155.0, 175.0), 0.25))
+
+        val simSame = FaceProfileMatcher.cosineSimilarity(personA, personADim)
+        val simDiff = FaceProfileMatcher.cosineSimilarity(personA, personB)
+        assertTrue(simSame >= 0.92, "Same person under dimming should score >= 0.92, got $simSame")
+        assertTrue(simSame > simDiff + 0.08, "Same person ($simSame) should beat different person ($simDiff) clearly")
+
+        val matched = FaceProfileMatcher.matchProfile(personADim, listOf("alice" to personA, "bob" to personB))
+        assertTrue(matched?.profileId == "alice", "Expected match alice, got ${matched?.profileId}")
     }
 }

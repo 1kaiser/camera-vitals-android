@@ -305,7 +305,7 @@ def main():
                 f"   t={elapsed:4.1f}s | HR={hr.get('bpm', 0):5.1f} BPM (sqi={hr.get('confidenceSqi', 0):.2f}) | "
                 f"RR={rr.get('breathsPerMin', 0):4.1f} br/min (sqi={rr.get('confidenceSqi', 0):.2f}) | fps={hr.get('effectiveFps', 0):.1f}"
             )
-            if elapsed >= 13.0 and hr.get("bpm", 0) > 0 and rr.get("breathsPerMin", 0) > 0:
+            if elapsed >= 15.0 and hr.get("bpm", 0) > 0 and rr.get("breathsPerMin", 0) > 0:
                 break
 
         snap = state["lastSnapshot"]
@@ -313,6 +313,18 @@ def main():
         hr_sqi = snap["heartRate"]["confidenceSqi"]
         rr_val = snap["respRate"]["breathsPerMin"]
         rr_sqi = snap["respRate"]["confidenceSqi"]
+        breath_count = snap["respRate"].get("breathCount", 0)
+        breath_phase = snap["respRate"].get("breathPhase", "IDLE")
+        print(f"   Breath counter: count={breath_count}, phase={breath_phase}")
+
+        # Test Enroll Live profile + IndexedDB persistence
+        cdp.eval_js("document.getElementById('profileNameInput').value = 'Demo Subject'; document.getElementById('enrollLiveBtn').click();")
+        time.sleep(0.8)
+        saved_ok = cdp.eval_js("window.__VITALS_DEBUG__.saveSyntheticSessionForActiveProfile()")
+        time.sleep(0.4)
+        state_after = cdp.eval_js("window.__VITALS_DEBUG__.getState()")
+        hist_text = cdp.eval_js("document.getElementById('historyList').innerText")
+        print(f"   Profile DB: count={state_after.get('profileCount')}, active={state_after.get('activeProfile')}, saved={saved_ok}")
 
         # Capture screenshots at Desktop (1280x800), Tablet (1024x768), and Phone (390x844) while active
         for name, w, h, mobile in [
@@ -338,8 +350,14 @@ def main():
         assert hr_sqi >= 0.40, f"HR SQI too low: {hr_sqi}"
         assert abs(rr_val - 16.0) <= 1.0, f"RR mismatch: expected 16.0+-1.0 br/min, got {rr_val}"
         assert rr_sqi >= 0.40, f"RR SQI too low: {rr_sqi}"
+        assert breath_count >= 3, f"Expected breathCount >= 3 at 16 br/min over 13+s, got {breath_count}"
+        assert state_after.get("profileCount", 0) >= 2, f"Expected >=2 profiles after enrollment, got {state_after}"
+        assert "16." in hist_text or "b)" in hist_text, f"Expected persisted breath count in history list, got: {hist_text}"
 
-        print(f"PASS! Verified Desktop/Tablet/Phone PWA end-to-end: HR={hr_bpm:.2f} BPM, RR={rr_val:.2f} br/min, zero JS errors.")
+        print(
+            f"PASS! Verified Desktop/Tablet/Phone PWA end-to-end: HR={hr_bpm:.2f} BPM, "
+            f"RR={rr_val:.2f} br/min, Breaths={breath_count} ({breath_phase}), Profiles={state_after.get('profileCount')}, zero JS errors."
+        )
     finally:
         if cdp:
             cdp.close()

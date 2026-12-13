@@ -1,5 +1,6 @@
 package com.example.cameravitals
 
+import com.example.cameravitals.camera.Camera2FaceMapper
 import com.example.cameravitals.camera.NormalizedRect
 import com.example.cameravitals.camera.UprightFrameMapper
 import com.example.cameravitals.core.EulerianRespRateEngine
@@ -9,6 +10,8 @@ import com.example.cameravitals.core.RppgHeartRateEngine
 import com.example.cameravitals.core.ThermalRespRateEngine
 import com.example.cameravitals.core.VitalsConstants
 import com.example.cameravitals.core.VitalsSessionCoordinator
+import com.example.cameravitals.data.LoggedVitalsSession
+import com.example.cameravitals.data.ProfileSlugHelper
 import com.example.cameravitals.thermal.ThermalFrameData
 import com.example.cameravitals.thermal.ThermalFrameRecorder
 import com.example.cameravitals.thermal.ThermalRawCodec
@@ -231,5 +234,136 @@ class CameraRotationAndVitalsTest {
         assertTrue("Expected RR ~16 br/min, got ${rrEst.breathsPerMin}", abs(rrEst.breathsPerMin - 16.0) <= 0.6)
         assertTrue("Expected Thermal RR ~18 br/min, got ${thermalEst.breathsPerMin}", abs(thermalEst.breathsPerMin - 18.0) <= 0.5)
         assertTrue("Expected RR < 10 ms/frame on JVM, got $rrMsPerFrame", rrMsPerFrame < 10.0)
+    }
+
+    @Test
+    fun rawToUprightRoundTripAndCamera2FaceMapperMatchInverseGeometry() {
+        val rots = intArrayOf(0, 90, 180, 270)
+        val mirrors = booleanArrayOf(false, true)
+        for (rot in rots) {
+            for (mirror in mirrors) {
+                val u = 0.34f
+                val v = 0.27f
+                val (rx, ry) = UprightFrameMapper.uprightToRawNorm(u, v, rot, mirror)
+                val (uBack, vBack) = UprightFrameMapper.rawToUprightNorm(rx, ry, rot, mirror)
+                assertEquals("rot=$rot mirror=$mirror u", u, uBack, 1e-4f)
+                assertEquals("rot=$rot mirror=$mirror v", v, vBack, 1e-4f)
+            }
+        }
+
+        // Check Camera2 sensor box mapping on 1000x800 active array at 270deg mirrored (front portrait)
+        val mapped = Camera2FaceMapper.sensorRectToUprightNorm(
+            left = 200,
+            top = 300,
+            right = 450,
+            bottom = 550,
+            activeW = 1000,
+            activeH = 800,
+            rotationDegrees = 270,
+            mirrorHorizontal = true
+        )
+        assertNotNull(mapped)
+        val b = mapped!!
+        assertTrue(b.x in 0.02f..0.90f && b.y in 0.02f..0.85f)
+        assertTrue(b.w in 0.15f..0.40f && b.h in 0.15f..0.40f)
+    }
+
+    @Test
+    fun profileSlugHelperFormatsUtcCsvAndRecorderStoresUnderProfileSubfolder() {
+        assertEquals("person_one_2", ProfileSlugHelper.slugify("  Person One #2! "))
+        assertEquals("subject", ProfileSlugHelper.slugify("   ***   "))
+
+        val csv = ProfileSlugHelper.formatCsvText(
+            listOf(
+                LoggedVitalsSession(
+                    id = 7L,
+                    profileId = "alice_1",
+                    profileName = "Alice",
+                    timestampMs = 1_765_600_000_000L,
+                    mode = "dual_rppg",
+                    durationSec = 30.0,
+                    hrBpm = 70.5,
+                    hrSqi = 0.94,
+                    rgbRrBrMin = 15.8,
+                    rgbRrSqi = 0.89,
+                    rgbBreathCount = 8,
+                    thermalRrBrMin = 16.0,
+                    thermalSqi = 0.92,
+                    thermalBreathCount = 8,
+                    thermalSessionDir = "/tmp/alice/thermal_1"
+                )
+            )
+        )
+        assertTrue(csv.contains("rgb_breath_count"))
+        assertTrue(csv.contains("thermal_breath_count"))
+        assertTrue(csv.contains(",8,") && csv.contains("Z,"))
+
+        val tmpRoot = Files.createTempDirectory("thermal_profile_test").toFile()
+        try {
+            val recorder = ThermalFrameRecorder(tmpRoot)
+            val sessionDir = recorder.startSession(targetFps = 25, profileSlug = "Alice Demo!")
+            assertEquals("alice_demo", sessionDir.parentFile?.name)
+            assertTrue(sessionDir.name.startsWith("thermal_"))
+
+            val ok = recorder.enqueueFrame(
+                frame = ThermalFrameData(
+                    previewBitmap = null,
+                    rawU16 = ShortArray(Xtherm.PIXELS) { 4900 },
+                    tempGridC = FloatArray(Xtherm.PIXELS) { 32.0f },
+                    width = Xtherm.WIDTH,
+                    height = Xtherm.HEIGHT,
+                    minTempC = 23.0f,
+                    centerTempC = 32.0f,
+                    maxTempC = 36.5f,
+                    calibrationMode = "ht203u_linear",
+                    timestampMs = 2000L
+                ),
+                roiMeanC = 32.8,
+                refMeanC = 25.1,
+                roi = NormalizedRect(0.40f, 0.36f, 0.16f, 0.12f),
+                hrBpm = 72.0,
+                rgbRrBrMin = 16.0,
+                thermalRrBrMin = 16.1,
+                cameraFacing = "front",
+                thermalRotDeg = 90,
+                profileSlug = "alice_demo",
+                rgbBreathCount = 7,
+                thermalBreathCount = 7,
+                thermalFaceBox = NormalizedRect(0.30f, 0.15f, 0.35f, 0.38f),
+                rgbFaceBox = NormalizedRect(0.32f, 0.16f, 0.30f, 0.28f)
+            )
+            assertTrue(ok)
+            recorder.stopSession()
+            recorder.shutdown()
+
+            val csvLines = File(sessionDir, "thermal_frames.csv").readLines()
+            assertEquals(2, csvLines.size)
+            assertTrue(csvLines[0].contains("rgb_breath_count,thermal_breath_count,thermal_face_box,thermal_nostril_box,rgb_face_box"))
+            assertTrue(csvLines[1].contains("alice_demo,7,7"))
+            val meta = File(sessionDir, "session_meta.json").readText()
+            assertTrue(meta.contains("\"profile_slug\": \"alice_demo\""))
+            assertTrue(meta.contains("\"thermal_breath_count\": 7"))
+        } finally {
+            tmpRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun onDeviceBenchmarkRunsFullSuiteIncludingThermalTrackerAndBreathCounts() {
+        val tmpOut = Files.createTempDirectory("vitals_bench_jvm").toFile()
+        try {
+            val summary = OnDeviceBenchmark.run(tmpOut)
+            println(
+                "ON_DEVICE_BENCH_JVM: passed=${summary.passed}, rgbBreaths=${summary.rgbBreathCount}, " +
+                    "thermalBreaths=${summary.thermalBreathCount}, trackerMs=${"%.3f".format(summary.thermalTrackerFrameMs)}"
+            )
+            assertTrue("Expected OnDeviceBenchmark to pass, got $summary", summary.passed)
+            assertTrue("Expected rgbBreathCount >= 4, got ${summary.rgbBreathCount}", summary.rgbBreathCount >= 4)
+            assertTrue("Expected thermalBreathCount >= 4, got ${summary.thermalBreathCount}", summary.thermalBreathCount >= 4)
+            assertTrue("Expected thermalTrackerFrameMs < 25ms, got ${summary.thermalTrackerFrameMs}", summary.thermalTrackerFrameMs < 25.0)
+            assertTrue(File(summary.outputPath).exists())
+        } finally {
+            tmpOut.deleteRecursively()
+        }
     }
 }

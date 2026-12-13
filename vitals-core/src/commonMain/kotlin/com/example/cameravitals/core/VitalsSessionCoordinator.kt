@@ -69,8 +69,13 @@ class VitalsSessionCoordinator(
         }
     }
 
-    fun pushTorsoLumaFloats(timestampMs: Double, luma: FloatArray) {
-        rrEngine.addLumaFrame(timestampMs, luma)
+    fun pushTorsoLumaFloats(
+        timestampMs: Double,
+        luma: FloatArray,
+        boxDyPatchPx: Double = 0.0,
+        motionGated: Boolean = false
+    ) {
+        rrEngine.addLumaFrame(timestampMs, luma, boxDyPatchPx = boxDyPatchPx, motionGated = motionGated)
         frameIndex++
         if (frameIndex % 5 == 0 || rrEngine.elapsedSeconds() < 1.0) {
             cachedRr = rrEngine.estimate(targetDurationSec)
@@ -90,9 +95,10 @@ class VitalsSessionCoordinator(
         roiMeanTempC: Double,
         refMeanTempC: Double = Double.NaN,
         minTempC: Double = roiMeanTempC,
-        maxTempC: Double = roiMeanTempC
+        maxTempC: Double = roiMeanTempC,
+        motionGated: Boolean = false
     ) {
-        thermalRrEngine.addThermalSample(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC)
+        thermalRrEngine.addThermalSample(timestampMs, roiMeanTempC, refMeanTempC, minTempC, maxTempC, motionGated = motionGated)
         thermalFrameIndex++
         if (thermalFrameIndex % 5 == 0 || thermalRrEngine.elapsedSeconds() < 1.0) {
             cachedThermalRr = thermalRrEngine.estimate(targetDurationSec)
@@ -210,6 +216,9 @@ class VitalsSessionCoordinator(
         sb.append("\"effectiveFps\":").append(fmt2(rr.effectiveFps)).append(',')
         sb.append("\"rigidMotionFlag\":").append(rr.rigidMotionFlag).append(',')
         sb.append("\"usedZeroCrossingFallback\":").append(rr.usedZeroCrossingFallback).append(',')
+        sb.append("\"breathCount\":").append(rr.breathCount).append(',')
+        sb.append("\"breathPhase\":\"").append(rr.breathPhase.name).append("\",")
+        sb.append("\"lastBreathIntervalSec\":").append(fmt2(rr.lastBreathIntervalSec)).append(',')
         sb.append("\"status\":\"").append(rr.status.name).append("\",")
         sb.append("\"spectrumHz\":"); appendFloatArray(sb, rr.spectrumHz); sb.append(',')
         sb.append("\"spectrumPower\":"); appendFloatArray(sb, rr.spectrumPower); sb.append(',')
@@ -234,6 +243,9 @@ class VitalsSessionCoordinator(
         sb.append("\"maxTempC\":").append(fmt2(trr.maxTempC)).append(',')
         sb.append("\"nucStepClamped\":").append(trr.nucStepClamped).append(',')
         sb.append("\"usedZeroCrossingFallback\":").append(trr.usedZeroCrossingFallback).append(',')
+        sb.append("\"breathCount\":").append(trr.breathCount).append(',')
+        sb.append("\"breathPhase\":\"").append(trr.breathPhase.name).append("\",")
+        sb.append("\"lastBreathIntervalSec\":").append(fmt2(trr.lastBreathIntervalSec)).append(',')
         sb.append("\"status\":\"").append(trr.status.name).append("\",")
         sb.append("\"spectrumHz\":"); appendFloatArray(sb, trr.spectrumHz); sb.append(',')
         sb.append("\"spectrumPower\":"); appendFloatArray(sb, trr.spectrumPower); sb.append(',')

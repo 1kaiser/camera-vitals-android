@@ -6,10 +6,16 @@ import {
   THERMAL_CAPTURE_H,
 } from './webcam-controller.js';
 import {
+  DEFAULT_PROFILE,
+  ensureDefaultProfile,
+  listProfiles,
+  saveProfile,
+  deleteProfile,
   saveSessionRecord,
   listSessionRecords,
   downloadTextFile,
   exportSnapshotCsv,
+  exportProfileHistoryCsv,
   exportThermalFramesBundle,
 } from './storage-export.js';
 
@@ -20,6 +26,14 @@ const els = {
   backendBadge: document.getElementById('backendBadge'),
   swBadge: document.getElementById('swBadge'),
   installBtn: document.getElementById('installBtn'),
+  profileAvatar: document.getElementById('profileAvatar'),
+  profileSelect: document.getElementById('profileSelect'),
+  profileMatchBadge: document.getElementById('profileMatchBadge'),
+  profileNameInput: document.getElementById('profileNameInput'),
+  enrollLiveBtn: document.getElementById('enrollLiveBtn'),
+  enrollPhotoBtn: document.getElementById('enrollPhotoBtn'),
+  enrollPhotoInput: document.getElementById('enrollPhotoInput'),
+  deleteProfileBtn: document.getElementById('deleteProfileBtn'),
   modeTabs: Array.from(document.querySelectorAll('.tab-btn')),
   cameraSelect: document.getElementById('cameraSelect'),
   mirrorBtn: document.getElementById('mirrorBtn'),
@@ -57,6 +71,9 @@ const els = {
   waveformCanvas: document.getElementById('waveformCanvas'),
   spectrumCanvas: document.getElementById('spectrumCanvas'),
   computeMeta: document.getElementById('computeMeta'),
+  historyTitle: document.getElementById('historyTitle'),
+  filterAllToggle: document.getElementById('filterAllToggle'),
+  exportPersonCsvBtn: document.getElementById('exportPersonCsvBtn'),
   exportCsvBtn: document.getElementById('exportCsvBtn'),
   exportJsonBtn: document.getElementById('exportJsonBtn'),
   historyList: document.getElementById('historyList'),
@@ -72,6 +89,12 @@ let traceRows = [];
 let deferredInstallPrompt = null;
 let savedCurrentRun = false;
 
+let profiles = [DEFAULT_PROFILE];
+let activeProfile = DEFAULT_PROFILE;
+let profileSelectionLocked = false;
+let lastMatchScore = null;
+let workerReqSeq = 0;
+
 let thermalStream = null;
 let thermalTimer = null;
 let thermalRecording = false;
@@ -79,6 +102,13 @@ let recordedThermalFrames = [];
 let secondaryThermalRoi = { x: 0.36, y: 0.34, w: 0.28, h: 0.24 };
 
 const worker = new Worker('./src/vitals-worker.js', { type: 'module' });
+
+function buildCandidatesPipe() {
+  return profiles
+    .filter((p) => p.descriptorCsv && p.descriptorCsv.length > 10)
+    .map((p) => `${p.id}=${p.descriptorCsv}`)
+    .join('|');
+}
 
 const cam = new WebcamController({
   videoEl: els.video,
@@ -95,6 +125,18 @@ const cam = new WebcamController({
     } else {
       worker.postMessage(payload);
     }
+  },
+  onFacePatch: (patchSample) => {
+    if (!workerReady || profileSelectionLocked) return;
+    const candidatesPipe = buildCandidatesPipe();
+    if (!candidatesPipe) return;
+    worker.postMessage({
+      type: 'extract_and_match',
+      requestId: ++workerReqSeq,
+      purpose: 'match',
+      rgb32Latin1: patchSample.rgb32Latin1,
+      candidatesPipe,
+    });
   },
   onCapabilities: (caps) => {
     els.torchBtn.classList.toggle('hidden', !caps.hasTorch);
@@ -115,17 +157,70 @@ window.__VITALS_DEBUG__ = {
     traceCount: traceRows.length,
     thermalConnected: Boolean(thermalStream),
     recordedThermalCount: recordedThermalFrames.length,
+    autoTrackEnabled: cam.autoTrackEnabled,
+    activeProfile: { id: activeProfile.id, name: activeProfile.name, slug: activeProfile.slug },
+    profileCount: profiles.length,
+    lastMatchScore,
     capabilities: cam.capabilities,
   }),
+  enrollTestProfile: (name, rgb32Latin1) => new Promise((resolve) => {
+    const reqId = ++workerReqSeq;
+    const prevHandler = window.__VITALS_DEBUG__._pendingEnrollResolve;
+    window.__VITALS_DEBUG__._pendingEnrollResolve = { reqId, resolve, prevHandler };
+    worker.postMessage({
+      type: 'extract_and_match',
+      requestId: reqId,
+      purpose: 'enroll',
+      name,
+      rgb32Latin1,
+      avatarDataUrl: '',
+      candidatesPipe: '',
+    });
+  }),
+  saveSyntheticSessionForActiveProfile: async () => {
+    if (!lastSnapshot) return false;
+    await persistSnapshotToDb(lastSnapshot);
+    await renderHistory();
+    return true;
+  },
 };
 
-worker.onmessage = (ev) => {
+worker.onmessage = async (ev) => {
   const msg = ev.data;
   if (msg.type === 'ready') {
     workerReady = true;
     workerBackend = msg.backend;
     els.backendBadge.textContent = `Worker: ${msg.backend}`;
     els.backendBadge.className = 'badge badge-good';
+    return;
+  }
+  if (msg.type === 'profile_descriptor') {
+    if (msg.purpose === 'enroll') {
+      const created = await saveProfile({
+        name: msg.name,
+        avatarDataUrl: msg.avatarDataUrl || '',
+        descriptorCsv: msg.descriptorCsv,
+      });
+      await reloadProfiles(created.id);
+      lastMatchScore = 1.0;
+      profileSelectionLocked = true;
+      updateProfileUi();
+      els.statusLine.textContent = `Enrolled profile "${created.name}" (${created.slug}) into local IndexedDB.`;
+      const pending = window.__VITALS_DEBUG__._pendingEnrollResolve;
+      if (pending && pending.reqId === msg.requestId) {
+        window.__VITALS_DEBUG__._pendingEnrollResolve = null;
+        pending.resolve(created);
+      }
+    } else if (msg.purpose === 'match' && msg.match && !profileSelectionLocked) {
+      const matched = profiles.find((p) => p.id === msg.match.profileId);
+      if (matched) {
+        activeProfile = matched;
+        lastMatchScore = msg.match.score;
+        els.profileSelect.value = matched.id;
+        updateProfileUi();
+        await renderHistory();
+      }
+    }
     return;
   }
   if (msg.type === 'snapshot') {
@@ -174,6 +269,123 @@ els.installBtn.addEventListener('click', async () => {
   await deferredInstallPrompt.userChoice;
   deferredInstallPrompt = null;
   els.installBtn.classList.add('hidden');
+});
+
+async function reloadProfiles(selectId = null) {
+  profiles = await ensureDefaultProfile();
+  profiles = await listProfiles();
+  els.profileSelect.innerHTML = '';
+  for (const p of profiles) {
+    const opt = document.createElement('option');
+    opt.value = p.id;
+    opt.textContent = p.name;
+    els.profileSelect.appendChild(opt);
+  }
+  const target = (selectId && profiles.find((p) => p.id === selectId))
+    || profiles.find((p) => p.id === activeProfile.id)
+    || profiles[0]
+    || DEFAULT_PROFILE;
+  activeProfile = target;
+  els.profileSelect.value = target.id;
+  updateProfileUi();
+  await renderHistory();
+}
+
+function updateProfileUi() {
+  els.profileAvatar.src = activeProfile.avatarDataUrl || './icons/icon-192.png';
+  els.deleteProfileBtn.disabled = activeProfile.id === 'guest' || Boolean(activeProfile.isDefault);
+  if (lastMatchScore !== null && !profileSelectionLocked) {
+    els.profileMatchBadge.textContent = `Auto ${(lastMatchScore * 100).toFixed(0)}%`;
+    els.profileMatchBadge.className = 'badge badge-good';
+  } else {
+    els.profileMatchBadge.textContent = profileSelectionLocked ? 'Locked' : 'Manual';
+    els.profileMatchBadge.className = 'badge badge-muted';
+  }
+  els.historyTitle.textContent = els.filterAllToggle.checked
+    ? 'History DB (All People)'
+    : `History DB: ${activeProfile.name}`;
+}
+
+els.profileSelect.addEventListener('change', async () => {
+  const chosen = profiles.find((p) => p.id === els.profileSelect.value) || profiles[0];
+  activeProfile = chosen;
+  profileSelectionLocked = chosen.id !== 'guest';
+  lastMatchScore = null;
+  updateProfileUi();
+  await renderHistory();
+});
+
+els.filterAllToggle.addEventListener('change', () => {
+  updateProfileUi();
+  renderHistory();
+});
+
+els.enrollLiveBtn.addEventListener('click', async () => {
+  if (!workerReady) return;
+  await ensureCameraStarted();
+  cam.autoFrameFromCurrentVideo();
+  const sample = cam.extractFaceSampleFromElement(els.video, cam.faceRoi);
+  if (!sample) {
+    els.statusLine.textContent = 'Camera frame not ready for live face enrollment.';
+    return;
+  }
+  const name = els.profileNameInput.value.trim() || `Person ${profiles.length}`;
+  worker.postMessage({
+    type: 'extract_and_match',
+    requestId: ++workerReqSeq,
+    purpose: 'enroll',
+    name,
+    rgb32Latin1: sample.rgb32Latin1,
+    avatarDataUrl: sample.avatarDataUrl,
+    candidatesPipe: '',
+  });
+});
+
+els.enrollPhotoBtn.addEventListener('click', () => {
+  els.enrollPhotoInput.value = '';
+  els.enrollPhotoInput.click();
+});
+
+els.enrollPhotoInput.addEventListener('change', async () => {
+  const file = els.enrollPhotoInput.files?.[0];
+  if (!file || !workerReady) return;
+  const imgUrl = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = imgUrl;
+    await img.decode();
+    const sample = await cam.extractFaceSampleFromUploadedImage(img);
+    if (!sample) {
+      els.statusLine.textContent = 'Could not read uploaded photo.';
+      return;
+    }
+    const baseName = file.name.replace(/\.[^.]+$/, '');
+    const name = els.profileNameInput.value.trim() || baseName || `Person ${profiles.length}`;
+    worker.postMessage({
+      type: 'extract_and_match',
+      requestId: ++workerReqSeq,
+      purpose: 'enroll',
+      name,
+      rgb32Latin1: sample.rgb32Latin1,
+      avatarDataUrl: sample.avatarDataUrl,
+      candidatesPipe: '',
+    });
+  } finally {
+    URL.revokeObjectURL(imgUrl);
+  }
+});
+
+els.deleteProfileBtn.addEventListener('click', async () => {
+  if (activeProfile.id === 'guest') return;
+  await deleteProfile(activeProfile.id);
+  profileSelectionLocked = false;
+  lastMatchScore = null;
+  await reloadProfiles('guest');
+});
+
+els.exportPersonCsvBtn.addEventListener('click', async () => {
+  const rows = await listSessionRecords(200, activeProfile.id);
+  exportProfileHistoryCsv(activeProfile, rows);
 });
 
 async function refreshCameraList() {
@@ -307,6 +519,7 @@ function startSecondaryThermalLoop() {
         refMeanTempC: sample.refMeanTempC,
         minTempC: sample.minTempC,
         maxTempC: sample.maxTempC,
+        motionGated: false,
       });
     }
   }, 45);
@@ -338,6 +551,8 @@ els.thermalExportBtn.addEventListener('click', () => {
   exportThermalFramesBundle(recordedThermalFrames, THERMAL_CAPTURE_W, THERMAL_CAPTURE_H, {
     mode: currentMode,
     facing: cam.mirror ? 'front' : 'back',
+    profileSlug: activeProfile.slug,
+    profileName: activeProfile.name,
   });
 });
 
@@ -371,12 +586,15 @@ els.cameraSelect.addEventListener('change', async () => {
 });
 
 els.autoRoiBtn.addEventListener('click', async () => {
-  await ensureCameraStarted();
-  const found = cam.autoFrameFromCurrentVideo();
-  cam.drawOverlay(lastSnapshot);
-  els.statusLine.textContent = found
-    ? 'Auto-framed face & upper torso ROI. Drag any box to adjust manually.'
-    : 'No clear face skin cluster found; drag the Cyan (Face) & Green (Torso) boxes manually.';
+  const nextAuto = !cam.autoTrackEnabled;
+  cam.setAutoTrack(nextAuto);
+  els.autoRoiBtn.textContent = nextAuto ? 'Auto-Track: On' : 'Auto-Track: Off';
+  els.autoRoiBtn.classList.toggle('active-track', nextAuto);
+  if (nextAuto) {
+    await ensureCameraStarted();
+    cam.autoFrameFromCurrentVideo();
+    cam.drawOverlay(lastSnapshot);
+  }
 });
 
 els.torchBtn.addEventListener('click', async () => {
@@ -390,14 +608,14 @@ els.startStopBtn.addEventListener('click', async () => {
 });
 
 els.exportCsvBtn.addEventListener('click', () => {
-  if (lastSnapshot) exportSnapshotCsv(lastSnapshot, traceRows);
+  if (lastSnapshot) exportSnapshotCsv(lastSnapshot, traceRows, activeProfile);
 });
 
 els.exportJsonBtn.addEventListener('click', () => {
   if (!lastSnapshot) return;
-  const payload = JSON.stringify({ snapshot: lastSnapshot, trace: traceRows }, null, 2);
+  const payload = JSON.stringify({ profile: activeProfile, snapshot: lastSnapshot, trace: traceRows }, null, 2);
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-  downloadTextFile(`camera_vitals_${stamp}.json`, 'application/json', payload);
+  downloadTextFile(`camera_vitals_${activeProfile.slug}_${stamp}.json`, 'application/json', payload);
 });
 
 async function startMeasurement() {
@@ -421,17 +639,44 @@ async function startMeasurement() {
     els.startStopBtn.classList.add('stop');
     els.statusLine.textContent =
       currentMode === 'finger_ppg'
-        ? 'Hold fingertip gently over rear camera and LED flash without pressing hard...'
+        ? `Measuring fingertip PPG for ${activeProfile.name}...`
         : currentMode === 'thermal_only'
-        ? 'Align Amber Nostril ROI over nose/mouth in thermal camera...'
-        : 'Sit comfortably and breathe normally facing the camera...';
+        ? `Tracking nasal thermal airflow + breaths for ${activeProfile.name}...`
+        : `Auto-tracking Face & Chest HR/RR + breath count for ${activeProfile.name}...`;
     cam.startCaptureLoop();
   } catch (err) {
     els.statusLine.textContent = `Could not access camera: ${err.message || err}`;
   }
 }
 
+async function persistSnapshotToDb(snap) {
+  const hr = snap.heartRate;
+  const rr = snap.respRate;
+  const trr = snap.thermalRespRate;
+  await saveSessionRecord({
+    id: Date.now(),
+    timestampMs: Date.now(),
+    profileId: activeProfile.id,
+    profileName: activeProfile.name,
+    mode: snap.mode,
+    facing: cam.mirror ? 'front' : 'back',
+    hrBpm: hr?.bpm > 0 ? hr.bpm : null,
+    rrBrMin: rr?.breathsPerMin > 0 ? rr.breathsPerMin : null,
+    rgbBreathCount: rr ? (rr.breathCount ?? 0) : null,
+    thermalRrBrMin: trr?.breathsPerMin > 0 ? trr.breathsPerMin : null,
+    thermalBreathCount: trr ? (trr.breathCount ?? 0) : null,
+    rrDelta: snap.rrAgreementDeltaBrMin ?? null,
+    hrSqi: hr?.confidenceSqi || 0,
+    rrSqi: rr?.confidenceSqi || (trr?.confidenceSqi || 0),
+    matchScore: lastMatchScore,
+  });
+}
+
 function stopMeasurement() {
+  if (isMeasuring && !savedCurrentRun && lastSnapshot && lastSnapshot.elapsedSec >= 8.0) {
+    savedCurrentRun = true;
+    persistSnapshotToDb(lastSnapshot).then(renderHistory);
+  }
   isMeasuring = false;
   cam.stopCaptureLoop();
   els.startStopBtn.textContent = 'Start 30s Measurement';
@@ -457,7 +702,8 @@ function updateModePlaceholders() {
   els.thermalValue.textContent = '--';
   els.deltaValue.textContent = '--';
   els.hrMeta.textContent = currentMode === 'resp_only' || currentMode === 'thermal_only' ? 'Disabled in this mode' : 'SQI: -- • SNR: -- dB';
-  els.rrMeta.textContent = currentMode === 'finger_ppg' || currentMode === 'thermal_only' ? 'Disabled in this mode' : 'SQI: -- • SNR: -- dB';
+  els.rrMeta.textContent = currentMode === 'finger_ppg' || currentMode === 'thermal_only' ? 'Disabled in this mode' : '0 breaths • IDLE • SQI: --';
+  els.thermalMeta.textContent = '0 breaths • IDLE • Swing: -- °C';
   applyQualityBadge(els.hrQualityBadge, null, currentMode === 'resp_only' || currentMode === 'thermal_only' ? 'OFF' : 'WAITING');
   applyQualityBadge(els.rrQualityBadge, null, currentMode === 'finger_ppg' || currentMode === 'thermal_only' ? 'OFF' : 'WAITING');
   applyQualityBadge(els.thermalQualityBadge, null, 'WAITING');
@@ -483,9 +729,11 @@ function updateDashboard(snap) {
 
   if (rr) {
     els.rrValue.textContent = rr.breathsPerMin > 0 ? rr.breathsPerMin.toFixed(1) : '--';
+    const bCount = rr.breathCount ?? 0;
+    const bPhase = rr.breathPhase || 'IDLE';
     const zcTag = rr.usedZeroCrossingFallback ? ' • ZC' : '';
     const motTag = rr.rigidMotionFlag ? ' • Motion!' : '';
-    els.rrMeta.textContent = `SQI: ${(rr.confidenceSqi * 100).toFixed(0)}% • SNR: ${rr.snrDb.toFixed(1)} dB${zcTag}${motTag}`;
+    els.rrMeta.textContent = `${bCount} breaths • ${bPhase} • SQI ${(rr.confidenceSqi * 100).toFixed(0)}%${zcTag}${motTag}`;
     applyQualityBadge(els.rrQualityBadge, rr);
   } else {
     els.rrValue.textContent = '--';
@@ -495,7 +743,9 @@ function updateDashboard(snap) {
   if (trr) {
     els.thermalKpiRow.classList.remove('hidden');
     els.thermalValue.textContent = trr.breathsPerMin > 0 ? trr.breathsPerMin.toFixed(1) : '--';
-    els.thermalMeta.textContent = `SQI: ${(trr.confidenceSqi * 100).toFixed(0)}% • Swing: ${trr.roiSwingTempC.toFixed(2)} °C`;
+    const tbCount = trr.breathCount ?? 0;
+    const tbPhase = trr.breathPhase || 'IDLE';
+    els.thermalMeta.textContent = `${tbCount} breaths • ${tbPhase} • Swing ${trr.roiSwingTempC.toFixed(2)} °C`;
     applyQualityBadge(els.thermalQualityBadge, trr);
     if (snap.rrAgreementDeltaBrMin !== null && snap.rrAgreementDeltaBrMin !== undefined) {
       els.deltaValue.textContent = snap.rrAgreementDeltaBrMin.toFixed(1);
@@ -509,8 +759,10 @@ function updateDashboard(snap) {
     hrSqi: hr?.confidenceSqi ?? null,
     rr: rr?.breathsPerMin > 0 ? rr.breathsPerMin : null,
     rrSqi: rr?.confidenceSqi ?? null,
+    rgbBreaths: rr?.breathCount ?? null,
     thermalRr: trr?.breathsPerMin > 0 ? trr.breathsPerMin : null,
     thermalSqi: trr?.confidenceSqi ?? null,
+    thermalBreaths: trr?.breathCount ?? null,
   });
 
   cam.drawOverlay(snap);
@@ -519,19 +771,10 @@ function updateDashboard(snap) {
 
   if (snap.progress >= 1.0 && !savedCurrentRun) {
     savedCurrentRun = true;
-    saveSessionRecord({
-      id: Date.now(),
-      timestampMs: Date.now(),
-      mode: snap.mode,
-      hrBpm: hr?.bpm || null,
-      rrBrMin: rr?.breathsPerMin || null,
-      thermalRrBrMin: trr?.breathsPerMin || null,
-      hrSqi: hr?.confidenceSqi || 0,
-      rrSqi: rr?.confidenceSqi || 0,
-    }).then(renderHistory);
+    persistSnapshotToDb(snap).then(renderHistory);
 
     if (!els.continuousToggle.checked) {
-      els.statusLine.textContent = '30-second measurement complete. You can export CSV/JSON/Thermal or start a new run.';
+      els.statusLine.textContent = `30-second measurement complete for ${activeProfile.name}. Logged to IndexedDB.`;
       stopMeasurement();
     }
   }
@@ -621,24 +864,26 @@ function drawSpectra(hr, rr, trr) {
 }
 
 async function renderHistory() {
-  const rows = await listSessionRecords(8);
+  const filterId = els.filterAllToggle.checked ? null : activeProfile.id;
+  const rows = await listSessionRecords(12, filterId);
   els.historyList.innerHTML = '';
   if (rows.length === 0) {
-    els.historyList.innerHTML = '<li class="history-empty">No saved readings yet.</li>';
+    els.historyList.innerHTML = `<li class="history-empty">No saved readings for ${els.filterAllToggle.checked ? 'any person' : activeProfile.name} yet.</li>`;
     return;
   }
   for (const r of rows) {
     const li = document.createElement('li');
-    const dt = new Date(r.timestampMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const dt = new Date(r.timestampMs).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
     const parts = [];
-    if (r.hrBpm) parts.push(`HR ${r.hrBpm.toFixed(1)} BPM`);
-    if (r.rrBrMin) parts.push(`RGB ${r.rrBrMin.toFixed(1)} br/min`);
-    if (r.thermalRrBrMin) parts.push(`Thm ${r.thermalRrBrMin.toFixed(1)} br/min`);
-    li.innerHTML = `<span>${dt} (${r.mode})</span><strong>${parts.join(' • ')}</strong>`;
+    if (r.hrBpm) parts.push(`HR ${r.hrBpm.toFixed(1)}`);
+    if (r.rrBrMin) parts.push(`RGB ${r.rrBrMin.toFixed(1)} (${r.rgbBreathCount ?? 0}b)`);
+    if (r.thermalRrBrMin) parts.push(`Thm ${r.thermalRrBrMin.toFixed(1)} (${r.thermalBreathCount ?? 0}b)`);
+    const left = els.filterAllToggle.checked ? `${r.profileName || 'Guest'} • ${dt}` : `${dt} (${r.mode})`;
+    li.innerHTML = `<span>${left}</span><strong>${parts.join(' • ')}</strong>`;
     els.historyList.appendChild(li);
   }
 }
 
 updateModePlaceholders();
-renderHistory();
+reloadProfiles();
 refreshCameraList();

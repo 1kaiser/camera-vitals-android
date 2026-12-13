@@ -79,7 +79,11 @@ export const {
     pushFingerPpgRois,
     pushFaceRgb,
     pushTorsoLumaLatin1,
+    pushTorsoLumaLatin1WithShift,
     pushThermalTempSample,
+    pushThermalTempSampleGated,
+    extractFaceDescriptorCsv,
+    matchFaceDescriptorJson,
     getVitalsSnapshotJson,
     memory
 } = exports
