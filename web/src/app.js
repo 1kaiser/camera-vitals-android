@@ -151,6 +151,7 @@ let lowCpuDeskMode = false;
 let desktopAlertsEnabled = false;
 let lastNotifiedSeq = 0;
 let lastBaselineSaveWallMs = 0;
+let lastDaemonPushWallMs = 0;
 const pendingBreakResolvers = new Map();
 
 let thermalStream = null;
@@ -526,6 +527,22 @@ function renderBreakCoach(bc) {
     if (bc.baselineHrBpm > 40) activeProfile.baselineHrBpm = bc.baselineHrBpm;
     updateProfileBaseline(activeProfile.id, bc.baselineRrBrMin, bc.baselineHrBpm);
   }
+  if (
+    globalThis.location?.hostname === '127.0.0.1' &&
+    globalThis.location?.port === '8765' &&
+    nowWall - lastDaemonPushWallMs >= 2500
+  ) {
+    lastDaemonPushWallMs = nowWall;
+    fetch('./api/telemetry', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        profileId: activeProfile?.id || 'guest',
+        snapshot: lastSnapshot,
+        breakCoach: bc,
+      }),
+    }).catch(() => {});
+  }
 }
 
 els.lowCpuDeskBtn?.addEventListener('click', () => applyLowCpuDeskMode(!lowCpuDeskMode));
@@ -819,14 +836,38 @@ async function refreshCameraList() {
   }
 }
 
+let pausedDaemonForWeb = false;
+
 async function ensureCameraStarted() {
   if (cam.stream && cam.stream.active) return;
+  if (globalThis.location?.hostname === '127.0.0.1' && globalThis.location?.port === '8765' && !pausedDaemonForWeb) {
+    try {
+      await fetch('./api/action', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'pause' }),
+      });
+      pausedDaemonForWeb = true;
+      await new Promise((r) => setTimeout(r, 400));
+    } catch (_) {}
+  }
   await cam.startCamera(els.cameraSelect.value);
   await refreshCameraList();
   if (cam.capabilities.deviceId) {
     els.cameraSelect.value = cam.capabilities.deviceId;
   }
 }
+
+window.addEventListener('pagehide', () => {
+  if (pausedDaemonForWeb && navigator.sendBeacon) {
+    try {
+      navigator.sendBeacon(
+        './api/action',
+        new Blob([JSON.stringify({ action: 'resume' })], { type: 'application/json' })
+      );
+    } catch (_) {}
+  }
+});
 
 function maybeStoreThermalFrame(timestampMs, sample) {
   if (!thermalRecording || recordedThermalFrames.length >= MAX_THERMAL_FRAMES) return;

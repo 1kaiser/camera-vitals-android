@@ -1,0 +1,12 @@
+{
+  "name": "Camera Vitals Respiration Habit Tracker",
+  "description": "Live top-bar respiration rate, strict-physiological break suggestions, guided 60s pacer, and daily calm breathing streak from local camera-vitals daemon",
+  "uuid": "camera-vitals-habit@1kaiser",
+  "shell-version": [
+    "48",
+    "47",
+    "46"
+  ],
+  "version": 1,
+  "url": "https://github.com/1kaiser/camera-vitals-android"
+}

@@ -40,7 +40,7 @@ Measured **Xiaomi Redmi 13C 5G (`23124RN87I`, `arm64-v8a`)** on-device CPU bench
 - Thermal Airflow RR: **`0.022 ms/frame`** (`18.00 br/min`, `SQI 1.000`, `5` breaths)
 - Two-stage `ThermalFaceTracker`: **`12.656 ms/frame`** (`locked: true`), `256x192` raw encode **`0.482 ms`**
 
-Prebuilt APK downloads are published under [GitHub Releases (`v1.2.0-vitals`)](https://github.com/1kaiser/camera-vitals-android/releases/latest) (`camera-vitals-v1.2.0-debug.apk`). Note: on Xiaomi HyperOS, uninstall any previous debug APK before installing if package update confirmation is restricted.
+Prebuilt APK downloads are published under [GitHub Releases (`v1.3.0-vitals`)](https://github.com/1kaiser/camera-vitals-android/releases/latest) (`camera-vitals-v1.3.0-debug.apk`). Note: on Xiaomi HyperOS, uninstall any previous debug APK before installing if package update confirmation is restricted.
 
 Preview on Redmi 13C 5G: [android_redmi13c_ppg.png](../docs/images/android_redmi13c_ppg.png).
 

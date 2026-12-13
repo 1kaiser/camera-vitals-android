@@ -1,6 +1,6 @@
 # Camera Vitals + Thermal — Clean-Room Cross-Platform HR, RR & Thermal Monitor
 
-Standalone **Kotlin Multiplatform (`:vitals-core`)**, **Jetpack Compose Android (`:app`, Phone + Tablet + USB-C HT-203U Thermal)**, and **Zero-Bundler Offline Webcam PWA (`web/`)** for real-time **Heart Rate (PPG / Facial rPPG)**, **RGB Chest Respiratory Rate**, **Thermal Airflow RR**, **Live Breath Counting**, **MediaPipe 3D Head Pose**, and **lossless raw thermal recording**.
+Standalone **Kotlin Multiplatform (`:vitals-core`)**, **Jetpack Compose Android (`:app`, Phone + Tablet + USB-C HT-203U Thermal)**, **Zero-Bundler Offline Webcam PWA (`web/`)**, and **Linux GNOME 48 Top-Bar Habit Tracker (`linux/`)** for real-time **Heart Rate (PPG / Facial rPPG)**, **RGB Chest Respiratory Rate**, **Thermal Airflow RR**, **Live Breath Counting**, **MediaPipe 3D Head Pose**, and **lossless raw thermal recording**.
 
 Implemented strictly clean-room from published peer-reviewed methods — never derived from or decompiled from proprietary Android APKs:
 - **Contact Finger PPG (HR)** and **Contactless Upper-Torso Eulerian RR**: grounded in **Bae et al. (2022)**, *Prospective validation of smartphone-based heart rate and respiratory rate measurement algorithms*, *Communications Medicine* 2:40 (`doi:10.1038/s43856-022-00102-x`, `PMC9053269`), plus **Riesz Pyramid** phase-based optical flow (Wadhwa et al., 2014).
@@ -14,12 +14,12 @@ Implemented strictly clean-room from published peer-reviewed methods — never d
 
 ## Quick Start & APK Download
 
-### Download Android APK (GitHub Releases)
-- **Latest Release:** [**`v1.2.0-vitals`**](https://github.com/1kaiser/camera-vitals-android/releases/latest) — asset **`camera-vitals-v1.2.0-debug.apk`** (`40 MiB`, `minSdk 24`, `targetSdk 36`, `arm64-v8a` MediaPipe FaceLandmarker + USB-C HT-203U Bulk-UVC + Strict-Physiological Break Coach)
+### Download Android APK & Linux Taskbar Installer (GitHub Releases)
+- **Latest Release:** [**`v1.3.0-vitals`**](https://github.com/1kaiser/camera-vitals-android/releases/latest) — asset **`camera-vitals-v1.3.0-debug.apk`** (`40 MiB`, `minSdk 24`, `targetSdk 36`, `arm64-v8a` MediaPipe FaceLandmarker + USB-C HT-203U Bulk-UVC + Strict-Physiological Break Coach)
 - **SHA-256:** `f512cf8b67418bf44beb79c3885a2a05698ef00c1d840a01c792a276fdd6683c`
 - **Xiaomi HyperOS note:** Uninstall any prior debug build of `com.example.cameravitals` before installing a new APK if package update confirmation is restricted.
 
-### Run Locally (Gradle Tests, Webcam PWA, ADB Deploy)
+### Run Locally (Gradle Tests, Webcam PWA, Linux Taskbar, ADB Deploy)
 ```bash
 # 1. Run KMP + Android tests & assemble debug APK
 ./gradlew --max-workers=2 \
@@ -30,7 +30,10 @@ Implemented strictly clean-room from published peer-reviewed methods — never d
 ./scripts/sync_web_core.sh
 python3 -m http.server 8080 --directory web
 
-# 3. Install & run on-device benchmark over ADB
+# 3. Install & run Linux GNOME 48 top-bar respiration habit daemon
+./linux/install_linux_habit_tracker.sh --enable
+
+# 4. Install & run on-device benchmark over ADB
 ./scripts/install_and_bench_adb.sh
 ```
 
@@ -95,6 +98,7 @@ python3 -m http.server 8080 --directory web
   - **Sustained Elevated RR Drift (`ELEVATED_RR_DRIFT` / `COMBINED_STRAIN`):** `25 s` rolling EWMA RR `>= max(1.20x, +3.0 br/min)` above personal baseline sustained `>= 60 s` (accelerated `1.35x` if HR `>= baseline + 8 BPM`), gated by motion/SQI checks (`SQI >= 0.35`, `!motionGated`).
   - **Auto-Reset on Natural Break (`>= 60 s` Away):** Stepping away from the desk pauses timers and clears accumulated strain, seated counters, and active suggestions once absent `>= 60 s`.
   - **Live 60 s Guided Breathing Pacer:** Interactive `6 br/min` (`4 s` Inhale / `6 s` Exhale) breathing ring synced live against detected `BreathPhase` (`% Sync`).
+- **Linux Taskbar / GNOME 48 Top-Bar Habit Tracker (`linux/`):** Standalone background `/dev/video0` daemon (`vitals_habit_daemon.py` at `15 FPS`, `OMP_NUM_THREADS=3`) driving `:vitals-core` in Node 20+ (`vitals_core_node_runner.mjs`), persisting daily calm minutes, strain/apnea/drift episodes, completed resets, natural breaks, and multi-day streaks into SQLite (`habits.db`), with a native GNOME 48 top-bar pill + popup menu (`camera-vitals-habit@1kaiser`), `systemd --user` auto-start, and transparent V4L2 camera handoff when opening `http://127.0.0.1:8765/index.html`.
 - **On-Device SQLite & IndexedDB v2 Person DB (`FaceProfileMatcher`):** Extracts illumination-invariant `96`-D `YCbCr + |Gx|,|Gy|` appearance descriptors (`32x32` live patch or photo upload) into `SqliteProfileDatabase` (`camera_vitals_profiles.db`, `DB_VERSION = 2` w/ learned resting baselines) on Android and `IndexedDB v2` (`camera_vitals_db`) in the PWA, with per-person CSV/JSON history export.
 - **Lossless Raw Thermal Recorder (`ThermalFrameRecorder`):** Non-blocking `ArrayBlockingQueue(32)` saves up to `25 FPS` sessions under `files/thermal_sessions/<profileSlug>/thermal_<timestamp>/` containing `%08d_thermal.raw` (`uint16_le`, `256x192`, `98,304` B), `session_meta.json`, and `thermal_frames.csv` (including `rgb_breath_count`, `thermal_breath_count`, `thermal_face_box`, `thermal_nostril_box`, `rgb_face_box`, and `head_yaw_deg,head_pitch_deg,head_roll_deg`).
   ```python
@@ -114,10 +118,11 @@ python3 -m http.server 8080 --directory web
 | **`:vitals-core:wasmJsNodeTest`** | Same 14 unit tests in Node WasmGC | **14/14 passed** |
 | **`:vitals-core:jsNodeTest`** | Same 14 unit tests in Node JS(IR) | **14/14 passed** |
 | **`:app:testDebugUnitTest`** | 13 unit tests (rotations/Camera2 inverse mapper, `FillCenterViewportMapper`, `CameraFpsSelector`, `HeadPoseMath`, `Xtherm` + `ThermalRawCodec`, `ThermalFrameRecorder` w/ pose CSV, `FINGER_PPG`+Thermal & Concurrent routing, `BreakAdvisorEngine` + `PersonProfile` baseline parity, `OnDeviceBenchmark`) | **13/13 passed** |
-| **Headless Chrome PWA (`verify_pwa_chrome.py`)** | Auto-started `640x480 @ 30 FPS` `.y4m` stream + WASM Break Coach E2E (`Low-CPU` toggle, `ELEVATED_RR_DRIFT` -> `60s Pacer` sync `>= 0.85` -> `SNOOZED` -> `>= 60s AWAY` auto-reset, IndexedDB v2, Option A full-screen, `0` JS errors) | **`HR = 72.00 BPM`**, **`RR = 15.84 br/min`**, **`Breaths = 3 (EXHALE)`**, **`Profiles = 2`** |
+| **Headless Chrome PWA (`verify_pwa_chrome.py`)** | Auto-started `640x480 @ 30 FPS` `.y4m` stream + WASM Break Coach E2E (`Low-CPU` toggle, `ELEVATED_RR_DRIFT` -> `60s Pacer` sync `>= 0.85` -> `SNOOZED` -> `>= 60s AWAY` auto-reset, IndexedDB v2, Option A full-screen, `0` JS errors) | **`HR = 71.99 BPM`**, **`RR = 15.97 br/min`**, **`Breaths = 3 (EXHALE)`**, **`Profiles = 2`** |
+| **Linux Daemon + Habit DB (`test_linux_habit_tracker.py`)** | `HabitStore` SQLite multi-day streaks/events + Node `:vitals-core` runner + OpenCV `.y4m` -> HTTP `/api/status`, `/api/action`, `/api/telemetry`, `/api/habits/export.csv` + GNOME 48 extension syntax | **`HR = 72.01 BPM`**, **`RR = 15.90 br/min`**, **`streak = 2`**, **`apnea/reset/break` OK**, GNOME 48 syntax OK; `camera-vitals-habit.service` **`active`** on `/dev/video0` |
 | **Redmi 13C 5G (`23124RN87I`) ADB** | On-device `OnDeviceBenchmark` (`arm64-v8a`) + live `[30, 30]` Camera2 AE + USB-C HT-203U Thermal + MediaPipe XNNPACK | PPG **`0.212 ms`**, rPPG **`0.134 ms`**, RGB RR **`5.344 ms`** (`5` breaths), Thermal RR **`0.022 ms`** (`5` breaths), `ThermalFaceTracker` **`12.656 ms`** (`locked: true`), `raw_encode` **`0.482 ms`**, **`passed: true`**; live UI **`27 FPS`** w/ `Pose Y-22° P-3° R-13° • R-Cheek` |
-| **Android Debug APK (`:app:assembleDebug`)** | Gradle AGP `9.0.1` + Kotlin `2.3.20` + CameraX `1.3.1` + MediaPipe `0.10.26` (`face_landmarker.task`) + Bulk-UVC | **`camera-vitals-v1.2.0-debug.apk`** (`40 MiB`, `minSdk 24`, `targetSdk 36`) |
+| **Android Debug APK (`:app:assembleDebug`)** | Gradle AGP `9.0.1` + Kotlin `2.3.20` + CameraX `1.3.1` + MediaPipe `0.10.26` (`face_landmarker.task`) + Bulk-UVC | **`camera-vitals-v1.3.0-debug.apk`** (`40 MiB`, `minSdk 24`, `targetSdk 36`) |
 
 </details>
 
-See [app/README.md](app/README.md), [vitals-core/README.md](vitals-core/README.md), and [web/README.md](web/README.md) for module-specific documentation.
+See [app/README.md](app/README.md), [vitals-core/README.md](vitals-core/README.md), [web/README.md](web/README.md), and [linux/README.md](linux/README.md) for module-specific documentation.

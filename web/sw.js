@@ -1,4 +1,4 @@
-const CACHE_NAME = 'camera-vitals-pwa-v7';
+const CACHE_NAME = 'camera-vitals-pwa-v8';
 
 const PRECACHE_ASSETS = [
   './',
@@ -38,6 +38,7 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith('/api/')) return;
 
   event.respondWith(
     caches.match(event.request).then((cached) => {
