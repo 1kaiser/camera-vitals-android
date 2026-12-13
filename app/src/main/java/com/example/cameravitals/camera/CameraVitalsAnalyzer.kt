@@ -612,13 +612,18 @@ class CameraVitalsAnalyzer(
         val bw = if (uprightAspect >= 1f) 240 else (240f * uprightAspect).roundToInt().coerceIn(144, 240)
         val bh = if (uprightAspect >= 1f) (240f / uprightAspect).roundToInt().coerceIn(144, 240) else 240
         var bmp = poseBitmap
-        if (bmp == null || bmp.width != bw || bmp.height != bh) {
-            bmp?.recycle()
+        if (bmp == null || bmp.isRecycled || bmp.width != bw || bmp.height != bh) {
+            if (bmp != null && !bmp.isRecycled) {
+                bmp.recycle()
+            }
             bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
             poseBitmap = bmp
-            posePixels = IntArray(bw * bh)
         }
-        val pxBuf = posePixels!!
+        var pxBuf = posePixels
+        if (pxBuf == null || pxBuf.size != bw * bh) {
+            pxBuf = IntArray(bw * bh)
+            posePixels = pxBuf
+        }
         for (py in 0 until bh) {
             val vNorm = (py + 0.5f) / bh
             val rowOff = py * bw
